@@ -43,6 +43,58 @@ export async function getPushToken(
   return null;
 }
 
+/**
+ * Bulk variant of getPushToken for up to ~100 users in one pass (2 queries
+ * total instead of N). Same precedence per user: profiles.expo_push_token
+ * first, then user_push_tokens (active) for whoever's left unmatched.
+ */
+export async function getPushTokensForUsers(
+  supabase: SupabaseClient,
+  userIds: string[],
+): Promise<Map<string, string>> {
+  const result = new Map<string, string>();
+  if (userIds.length === 0) return result;
+
+  const { data: profiles } = await supabase
+    .from('profiles')
+    .select('id, expo_push_token')
+    .in('id', userIds);
+
+  const profileTokenById = new Map<string, string | null>(
+    ((profiles as { id: string; expo_push_token: string | null }[] | null) ?? []).map((p) => [
+      p.id,
+      p.expo_push_token,
+    ]),
+  );
+
+  const remaining: string[] = [];
+  for (const id of userIds) {
+    const token = profileTokenById.get(id) ?? null;
+    if (token && isValidExpoPushToken(token)) {
+      result.set(id, token);
+    } else {
+      remaining.push(id);
+    }
+  }
+
+  if (remaining.length > 0) {
+    const { data: tokenRows } = await supabase
+      .from('user_push_tokens')
+      .select('user_id, push_token')
+      .in('user_id', remaining)
+      .eq('active', true);
+
+    for (const row of (tokenRows as { user_id: string; push_token: string | null }[] | null) ?? []) {
+      if (result.has(row.user_id)) continue; // already matched via profiles
+      if (row.push_token && isValidExpoPushToken(row.push_token)) {
+        result.set(row.user_id, row.push_token);
+      }
+    }
+  }
+
+  return result;
+}
+
 export interface SendExpoPushOptions {
   title: string;
   body: string;

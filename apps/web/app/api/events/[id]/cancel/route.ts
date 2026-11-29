@@ -3,6 +3,7 @@ import { createRouteHandlerClient } from '@supabase/auth-helpers-nextjs';
 import { createClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
 import { stripe } from '@/src/lib/stripe';
+import { notifyEventCancelled } from '@/src/lib/event-lifecycle-notifications';
 
 interface CancelEventRequest {
   cancellationReason?: string;
@@ -203,6 +204,16 @@ export async function POST(
     } catch (emailError) {
       console.error('❌ Error sending notifications:', emailError);
       // Don't fail the request if emails fail
+    }
+
+    // Push + in-app, same recipients as the email above. Never block the
+    // response on this -- the event is already cancelled and refunds already
+    // processed; a notification failure here must not undo either.
+    try {
+      const pushResult = await notifyEventCancelled(supabaseAdmin, { eventId, eventTitle: event.title });
+      console.log(`🔔 Cancellation push/in-app sent to ${pushResult.notified_count} ticket holders`);
+    } catch (notifyError) {
+      console.error('❌ Error sending cancellation push/in-app notifications:', notifyError);
     }
 
     return NextResponse.json({

@@ -17,11 +17,13 @@ export async function GET(request: NextRequest) {
   const success = eventResult.success && trackResult.success;
   const sentCount = eventResult.sent_count + trackResult.sent_count;
   const failedCount = eventResult.failed_count + trackResult.failed_count;
+  const staleCount = eventResult.stale_count + trackResult.stale_count;
 
   return NextResponse.json({
     success,
     sent_count: sentCount,
     failed_count: failedCount,
+    stale_count: staleCount,
     event_notifications: eventResult,
     track_notifications: trackResult,
     timestamp: new Date().toISOString(),

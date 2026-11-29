@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { headers } from 'next/headers';
 import { stripe } from '@/src/lib/stripe';
 import { createServiceClient } from '@/src/lib/supabase';
+import { getPushToken } from '@/src/lib/push-notifications';
 import Stripe from 'stripe';
 
 const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET_TICKETS!;
@@ -312,19 +313,18 @@ async function sendRefundConfirmationEmail(purchase: any, supabase: any) {
 
 async function sendTicketPurchaseNotification(purchase: any, supabase: any) {
   try {
-    // Check if user has push notifications enabled
-    const { data: tokens } = await supabase
-      .from('user_push_tokens')
-      .select('expo_push_token')
-      .eq('user_id', purchase.user_id)
-      .eq('is_active', true);
+    // profiles.expo_push_token first, then user_push_tokens (previously
+    // queried user_push_tokens for a column/filter it doesn't have --
+    // expo_push_token/is_active -- the real columns are push_token/active).
+    const pushToken = await getPushToken(supabase, purchase.user_id);
 
-    if (!tokens || tokens.length === 0) {
+    if (!pushToken) {
       return;
     }
 
     // Send push notification via Expo
-    // This is a placeholder - integrate with your existing push notification system
+    // This is still a placeholder -- integrate with your existing push notification system.
+    // The token lookup above is now correct; the actual send call is not implemented.
     console.log('Would send push notification for ticket purchase');
 
   } catch (error) {

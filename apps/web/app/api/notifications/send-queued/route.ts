@@ -25,6 +25,7 @@ export async function POST(request: NextRequest) {
     const success = eventResult.success && trackResult.success;
     const sentCount = eventResult.sent_count + trackResult.sent_count;
     const failedCount = eventResult.failed_count + trackResult.failed_count;
+    const staleCount = eventResult.stale_count + trackResult.stale_count;
 
     if (!success) {
       return NextResponse.json(
@@ -32,6 +33,7 @@ export async function POST(request: NextRequest) {
           error: 'Failed to send one or more queued notification batches',
           sent_count: sentCount,
           failed_count: failedCount,
+          stale_count: staleCount,
           event_notifications: eventResult,
           track_notifications: trackResult,
         },
@@ -40,16 +42,17 @@ export async function POST(request: NextRequest) {
     }
 
     console.log(
-      `✅ Notification send job complete: ${sentCount} sent, ${failedCount} failed (event + track)`
+      `✅ Notification send job complete: ${sentCount} sent, ${failedCount} failed, ${staleCount} stale-cancelled (event + track)`
     );
 
     return NextResponse.json({
       success: true,
       sent_count: sentCount,
       failed_count: failedCount,
+      stale_count: staleCount,
       event_notifications: eventResult,
       track_notifications: trackResult,
-      message: `Successfully sent ${sentCount} notifications, ${failedCount} failed`,
+      message: `Successfully sent ${sentCount} notifications, ${failedCount} failed, ${staleCount} stale-cancelled`,
       timestamp: new Date().toISOString(),
     });
   } catch (error) {

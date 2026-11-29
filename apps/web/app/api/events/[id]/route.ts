@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseRouteClient } from '@/src/lib/api-auth';
 import { createServiceClient } from '@/src/lib/supabase';
+import { notifyEventPostponed, didEventDateChange } from '@/src/lib/event-lifecycle-notifications';
 
 // Same mapping POST /api/events applies before insert — kept identical so an edit form
 // reusing the creation form's category picker (mobile-friendly labels) doesn't need its
@@ -175,7 +176,7 @@ export async function PUT(
     // Verify user owns the event
     const { data: existingEvent, error: fetchError } = await supabase
       .from('events')
-      .select('creator_id')
+      .select('creator_id, title, event_date')
       .eq('id', resolvedParams.id)
       .single();
 
@@ -236,6 +237,22 @@ export async function PUT(
       );
     }
 
+    // Notify existing ticket holders if the date actually changed -- never
+    // block the response on this, the event is already saved either way.
+    if (rawBody.event_date && didEventDateChange(existingEvent.event_date, event.event_date)) {
+      try {
+        const service = createServiceClient();
+        const pushResult = await notifyEventPostponed(service, {
+          eventId: resolvedParams.id,
+          eventTitle: event.title,
+          newEventDate: event.event_date,
+        });
+        console.log(`🔔 Postponement push/in-app sent to ${pushResult.notified_count} ticket holders`);
+      } catch (notifyError) {
+        console.error('❌ Error sending postponement push/in-app notifications:', notifyError);
+      }
+    }
+
     // Transform event data
     const transformedEvent = {
       ...event,
@@ -277,7 +294,7 @@ export async function PATCH(
     // Verify user owns the event
     const { data: existingEvent, error: fetchError } = await supabase
       .from('events')
-      .select('creator_id')
+      .select('creator_id, title, event_date')
       .eq('id', resolvedParams.id)
       .single();
 
@@ -335,6 +352,22 @@ export async function PATCH(
         { error: 'Failed to update event' },
         { status: 500 }
       );
+    }
+
+    // Notify existing ticket holders if the date actually changed -- never
+    // block the response on this, the event is already saved either way.
+    if (rawBody.event_date && didEventDateChange(existingEvent.event_date, event.event_date)) {
+      try {
+        const service = createServiceClient();
+        const pushResult = await notifyEventPostponed(service, {
+          eventId: resolvedParams.id,
+          eventTitle: event.title,
+          newEventDate: event.event_date,
+        });
+        console.log(`🔔 Postponement push/in-app sent to ${pushResult.notified_count} ticket holders`);
+      } catch (notifyError) {
+        console.error('❌ Error sending postponement push/in-app notifications:', notifyError);
+      }
     }
 
     // Transform event data

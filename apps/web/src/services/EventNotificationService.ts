@@ -8,6 +8,8 @@ import { Expo, ExpoPushMessage, ExpoPushTicket, ExpoPushReceipt } from 'expo-ser
 import { createClient } from '@supabase/supabase-js';
 import { getExpoPushClient } from '@/src/lib/expo-push-client';
 import { incrementEventNotificationsSent } from '@/src/lib/event-analytics';
+import { getPushToken, getPushTokensForUsers } from '@/src/lib/push-notifications';
+import { isNotificationStale } from '@/src/lib/notification-staleness';
 
 // Supabase client for server-side operations (lazy so build can run without env)
 let _eventNotifSupabase: ReturnType<typeof createClient> | null = null;
@@ -284,7 +286,7 @@ class EventNotificationService {
    * Send queued notifications (called by background job)
    * Processes notifications with status='queued' and scheduled_for <= NOW()
    */
-  async sendQueuedNotifications(): Promise<{ success: boolean; sent_count: number; failed_count: number }> {
+  async sendQueuedNotifications(): Promise<{ success: boolean; sent_count: number; failed_count: number; stale_count: number }> {
     try {
       console.log('📤 Sending queued notifications...');
 
@@ -307,52 +309,47 @@ class EventNotificationService {
 
       if (fetchError) {
         console.error('❌ Error fetching queued notifications:', fetchError);
-        return { success: false, sent_count: 0, failed_count: 0 };
+        return { success: false, sent_count: 0, failed_count: 0, stale_count: 0 };
       }
 
       if (!notifications || notifications.length === 0) {
         console.log('ℹ️ No queued notifications to send');
-        return { success: true, sent_count: 0, failed_count: 0 };
+        return { success: true, sent_count: 0, failed_count: 0, stale_count: 0 };
       }
 
       console.log(`📧 Processing ${notifications.length} queued notifications`);
 
-      // Get push tokens for users
-      const userIds = notifications.map(n => n.user_id);
-      let pushTokens: Array<{ user_id: string; push_token: string }> | null = null;
-      const { data: filteredPushTokens, error: tokenError } = await getSupabaseAdmin()
-        .from('user_push_tokens')
-        .select('user_id, push_token')
-        .in('user_id', userIds)
-        .eq('is_active', true);
-
-      if (tokenError) {
-        // Some environments use `active` (not `is_active`). Fall back to unfiltered fetch.
-        console.warn('⚠️ is_active filter failed; falling back to schema-agnostic token query:', tokenError);
-        const { data: fallbackPushTokens, error: fallbackError } = await getSupabaseAdmin()
-          .from('user_push_tokens')
-          .select('user_id, push_token')
-          .in('user_id', userIds);
-
-        if (fallbackError) {
-          console.error('❌ Error fetching push tokens:', fallbackError);
-          return { success: false, sent_count: 0, failed_count: 0 };
+      // Cancel anything that's sat unsent past the staleness cutoff before
+      // even looking up a token for it -- a late "event announcement" is
+      // often simply wrong by the time it would go out (event may have
+      // passed). Not counted as sent or failed.
+      let staleCount = 0;
+      const liveNotifications: typeof notifications = [];
+      for (const notification of notifications) {
+        if (isNotificationStale(notification.scheduled_for)) {
+          await this.updateNotificationStatus(notification.id, 'cancelled', null, 'stale: exceeded 72h before send');
+          staleCount++;
+        } else {
+          liveNotifications.push(notification);
         }
-        pushTokens = fallbackPushTokens;
-      } else {
-        pushTokens = filteredPushTokens;
       }
 
-      // Create a map of user_id -> push_token
-      const tokenMap = new Map(
-        pushTokens?.map(t => [t.user_id, t.push_token]) || []
-      );
+      if (liveNotifications.length === 0) {
+        console.log('ℹ️ No queued notifications left to send after staleness cancellations');
+        return { success: true, sent_count: 0, failed_count: 0, stale_count: staleCount };
+      }
+
+      // Get push tokens for users -- profiles.expo_push_token first, then
+      // user_push_tokens for whoever's left (same precedence as
+      // find_nearby_users_for_event / every other correct push path).
+      const userIds = liveNotifications.map((n) => n.user_id);
+      const tokenMap = await getPushTokensForUsers(getSupabaseAdmin(), userIds);
 
       // Prepare Expo push messages
       const messages: ExpoPushMessage[] = [];
       const notificationIdMap = new Map<string, string>(); // push_token -> notification_id
 
-      for (const notification of notifications) {
+      for (const notification of liveNotifications) {
         const pushToken = tokenMap.get(notification.user_id);
 
         if (!pushToken) {
@@ -393,7 +390,7 @@ class EventNotificationService {
 
       if (messages.length === 0) {
         console.log('ℹ️ No valid messages to send');
-        return { success: true, sent_count: 0, failed_count: 0 };
+        return { success: true, sent_count: 0, failed_count: 0, stale_count: staleCount };
       }
 
       // Send notifications in chunks
@@ -487,14 +484,16 @@ class EventNotificationService {
       return {
         success: true,
         sent_count: sentCount,
-        failed_count: failedCount
+        failed_count: failedCount,
+        stale_count: staleCount,
       };
     } catch (error) {
       console.error('❌ Error in sendQueuedNotifications:', error);
       return {
         success: false,
         sent_count: 0,
-        failed_count: 0
+        failed_count: 0,
+        stale_count: 0,
       };
     }
   }
@@ -502,7 +501,7 @@ class EventNotificationService {
   /**
    * Send queued track notifications (called by background job)
    */
-  async sendQueuedTrackNotifications(): Promise<{ success: boolean; sent_count: number; failed_count: number }> {
+  async sendQueuedTrackNotifications(): Promise<{ success: boolean; sent_count: number; failed_count: number; stale_count: number }> {
     try {
       const { data: notifications, error: fetchError } = await getSupabaseAdmin()
         .from('track_notifications')
@@ -513,6 +512,7 @@ class EventNotificationService {
           title,
           body,
           retry_count,
+          scheduled_for,
           track:audio_tracks (
             id,
             title
@@ -524,29 +524,40 @@ class EventNotificationService {
         .limit(100);
 
       if (fetchError) {
-        return { success: false, sent_count: 0, failed_count: 0 };
+        return { success: false, sent_count: 0, failed_count: 0, stale_count: 0 };
       }
 
       if (!notifications || notifications.length === 0) {
-        return { success: true, sent_count: 0, failed_count: 0 };
+        return { success: true, sent_count: 0, failed_count: 0, stale_count: 0 };
       }
 
-      const userIds = notifications.map((n) => n.user_id);
-      const { data: pushTokens, error: tokenError } = await getSupabaseAdmin()
-        .from('user_push_tokens')
-        .select('user_id, push_token')
-        .in('user_id', userIds);
-
-      if (tokenError) {
-        return { success: false, sent_count: 0, failed_count: 0 };
+      // Cancel anything that's sat unsent past the staleness cutoff -- a
+      // "new music just dropped" push days late is simply no longer true.
+      let staleCount = 0;
+      const liveNotifications: typeof notifications = [];
+      for (const notification of notifications) {
+        if (isNotificationStale(notification.scheduled_for)) {
+          await this.updateTrackNotificationStatus(notification.id, 'cancelled', null, 'stale: exceeded 72h before send', notification.retry_count || 0);
+          staleCount++;
+        } else {
+          liveNotifications.push(notification);
+        }
       }
 
-      const tokenMap = new Map(pushTokens?.map((t) => [t.user_id, t.push_token]) || []);
+      if (liveNotifications.length === 0) {
+        return { success: true, sent_count: 0, failed_count: 0, stale_count: staleCount };
+      }
+
+      // profiles.expo_push_token first, then user_push_tokens -- same
+      // precedence as find_nearby_users_for_event / every other correct
+      // push path (this previously read user_push_tokens only).
+      const userIds = liveNotifications.map((n) => n.user_id);
+      const tokenMap = await getPushTokensForUsers(getSupabaseAdmin(), userIds);
 
       const messages: ExpoPushMessage[] = [];
       const notificationIdMap = new Map<string, string>();
 
-      for (const notification of notifications) {
+      for (const notification of liveNotifications) {
         const pushToken = tokenMap.get(notification.user_id);
         if (!pushToken) {
           await this.updateTrackNotificationStatus(
@@ -590,7 +601,7 @@ class EventNotificationService {
       }
 
       if (messages.length === 0) {
-        return { success: true, sent_count: 0, failed_count: 0 };
+        return { success: true, sent_count: 0, failed_count: 0, stale_count: staleCount };
       }
 
       const chunks = getExpoPushClient().chunkPushNotifications(messages);
@@ -612,7 +623,7 @@ class EventNotificationService {
               await this.updateTrackNotificationStatus(notificationId, 'sent', ticket.id, null, 0);
               sentCount++;
             } else {
-              const current = notifications.find((n) => n.id === notificationId)?.retry_count || 0;
+              const current = liveNotifications.find((n) => n.id === notificationId)?.retry_count || 0;
               await this.updateTrackNotificationStatus(
                 notificationId,
                 'failed',
@@ -633,6 +644,7 @@ class EventNotificationService {
         success: true,
         sent_count: sentCount,
         failed_count: failedCount,
+        stale_count: staleCount,
       };
     } catch (error) {
       console.error('❌ Error in sendQueuedTrackNotifications:', error);
@@ -640,6 +652,7 @@ class EventNotificationService {
         success: false,
         sent_count: 0,
         failed_count: 0,
+        stale_count: 0,
       };
     }
   }
@@ -654,20 +667,12 @@ class EventNotificationService {
     eventId?: string
   ): Promise<{ success: boolean; error?: string }> {
     try {
-      // Get user's push token
-      const { data: tokenData, error: tokenError } = await getSupabaseAdmin()
-        .from('user_push_tokens')
-        .select('push_token')
-        .eq('user_id', userId)
-        .eq('is_active', true)
-        .limit(1)
-        .single();
+      // profiles.expo_push_token first, then user_push_tokens.
+      const pushToken = await getPushToken(getSupabaseAdmin(), userId);
 
-      if (tokenError || !tokenData) {
+      if (!pushToken) {
         return { success: false, error: 'No active push token found for user' };
       }
-
-      const pushToken = tokenData.push_token;
 
       if (!Expo.isExpoPushToken(pushToken)) {
         return { success: false, error: 'Invalid push token' };
