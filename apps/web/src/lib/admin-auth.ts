@@ -1,6 +1,7 @@
 import type { NextRequest } from 'next/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { SupabaseRouteAuth } from '@/src/lib/api-auth';
+import { logAdminAccess } from '@/src/lib/admin-access-log';
 
 // Type-only imports above on purpose: api-auth.ts pulls in @supabase/ssr +
 // next/headers, and src/lib/supabase.ts pulls in @supabase/auth-helpers-nextjs
@@ -73,4 +74,32 @@ export async function requireAdmin(
   }
 
   return { ok: false as const, status: 403, error: 'Forbidden - Admin access required' };
+}
+
+/**
+ * product_viewer v1. A SEPARATE, explicitly opt-in function -- never added
+ * to DEFAULT_ADMIN_ROLES or requireAdmin's own default allow-list, so
+ * every existing admin route (which all call requireAdmin() with no
+ * arguments) is completely unaffected by this role's existence and stays
+ * closed to it with zero changes. Only call this from the specific routes
+ * approved for product_viewer access.
+ *
+ * Logs every successful access (who, page, when) to admin_access_log --
+ * baked into the gate itself, not left to each route to remember to call
+ * separately. A logging failure never blocks the page.
+ */
+const PRODUCT_VIEWER_ROLES = [...DEFAULT_ADMIN_ROLES, 'product_viewer'] as const;
+
+export async function requireAdminOrProductViewer(
+  request: NextRequest,
+  page: string,
+  deps: RequireAdminDeps = {}
+): Promise<AdminCheckResult> {
+  const result = await requireAdmin(request, PRODUCT_VIEWER_ROLES, deps);
+  if (result.ok) {
+    await logAdminAccess(result.serviceClient, result.userId, page).catch((error) => {
+      console.error('[requireAdminOrProductViewer] access log failed:', error);
+    });
+  }
+  return result;
 }

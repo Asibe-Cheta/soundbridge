@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin, isAdminAccessDenied } from '@/src/lib/admin-auth';
+import { requireAdminOrProductViewer, isAdminAccessDenied } from '@/src/lib/admin-auth';
 import { SURVEY_KEY } from '@/src/lib/survey-notifications-schema';
 
 type ResponseRow = {
@@ -37,7 +37,7 @@ function countOption(rows: ResponseRow[], key: string, multi: boolean): OptionCo
  */
 export async function GET(request: NextRequest) {
   try {
-    const adminCheck = await requireAdmin(request);
+    const adminCheck = await requireAdminOrProductViewer(request, 'surveys-notifications');
     if (isAdminAccessDenied(adminCheck)) {
       return NextResponse.json({ error: adminCheck.error }, { status: adminCheck.status });
     }

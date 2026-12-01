@@ -4,7 +4,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin, isAdminAccessDenied } from '@/src/lib/admin-auth';
+import { requireAdminOrProductViewer, isAdminAccessDenied } from '@/src/lib/admin-auth';
 import {
   isPromotionAttributionSource,
   type EventPromotionSource,
@@ -74,7 +74,7 @@ export async function OPTIONS() {
 }
 
 export async function GET(request: NextRequest) {
-  const admin = await requireAdmin(request);
+  const admin = await requireAdminOrProductViewer(request, 'event-promotion');
   if (isAdminAccessDenied(admin)) {
     return NextResponse.json({ error: admin.error }, { status: admin.status, headers: corsHeaders });
   }

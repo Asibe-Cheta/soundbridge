@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin } from '@/src/lib/admin-auth';
+import { requireAdmin, requireAdminOrProductViewer } from '@/src/lib/admin-auth';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -20,7 +20,7 @@ export async function OPTIONS() {
 }
 
 export async function GET(request: NextRequest) {
-  const admin = await requireAdmin(request);
+  const admin = await requireAdminOrProductViewer(request, 'curated-opportunities');
   if (!admin.ok) {
     return NextResponse.json({ error: admin.error }, { status: admin.status, headers: CORS });
   }
