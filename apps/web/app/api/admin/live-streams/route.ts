@@ -5,6 +5,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdminOrProductViewer, isAdminAccessDenied } from '@/src/lib/admin-auth';
+import { redactTipTotalsForProductViewer } from '@/src/lib/live-streams-tip-visibility';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -152,10 +153,12 @@ export async function GET(request: NextRequest) {
       };
     });
 
+    const visibleRows = redactTipTotalsForProductViewer(rows, admin.isProductViewerOnly);
+
     return NextResponse.json(
       {
         summary: { total_streams: totalRes.count ?? 0, active_now: activeRes.count ?? 0, unique_creators: uniqueCreators },
-        streams: rows,
+        streams: visibleRows,
         total: streamsTotal ?? rows.length,
         page,
         limit,

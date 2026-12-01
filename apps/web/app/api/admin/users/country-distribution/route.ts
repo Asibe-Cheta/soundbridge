@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin, isAdminAccessDenied } from '@/src/lib/admin-auth';
+import { requireAdminOrProductViewer, isAdminAccessDenied } from '@/src/lib/admin-auth';
 
 // Web and mobile onboarding have historically stored a few countries under
 // different strings (e.g. mobile's picker saves "UK" where web's saves the
@@ -26,7 +26,7 @@ function canonicalCountry(raw: string): string {
  */
 export async function GET(request: NextRequest) {
   try {
-    const adminCheck = await requireAdmin(request);
+    const adminCheck = await requireAdminOrProductViewer(request, 'country-distribution');
     if (isAdminAccessDenied(adminCheck)) {
       return NextResponse.json({ error: adminCheck.error }, { status: adminCheck.status });
     }

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin, isAdminAccessDenied } from '@/src/lib/admin-auth';
+import { requireAdminOrProductViewer, isAdminAccessDenied } from '@/src/lib/admin-auth';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -12,7 +12,7 @@ export async function OPTIONS() {
 }
 
 export async function GET(request: NextRequest) {
-  const adminCheck = await requireAdmin(request);
+  const adminCheck = await requireAdminOrProductViewer(request, 'retention');
   if (isAdminAccessDenied(adminCheck)) {
     return NextResponse.json(
       { error: adminCheck.error },

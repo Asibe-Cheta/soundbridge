@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { isAdminAccessDenied, requireAdmin } from '@/src/lib/admin-auth';
+import { isAdminAccessDenied, requireAdminOrProductViewer } from '@/src/lib/admin-auth';
 
 /** Monday of the ISO week containing `iso`, as a YYYY-MM-DD string. */
 function weekStart(iso: string): string {
@@ -12,7 +12,7 @@ function weekStart(iso: string): string {
 }
 
 export async function GET(request: NextRequest) {
-  const admin = await requireAdmin(request);
+  const admin = await requireAdminOrProductViewer(request, 'partners-signups-by-week');
   if (isAdminAccessDenied(admin)) {
     return NextResponse.json({ error: admin.error }, { status: admin.status });
   }

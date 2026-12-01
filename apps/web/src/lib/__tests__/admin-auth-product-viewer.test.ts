@@ -138,6 +138,36 @@ test('a logging failure does not block the page -- access is still granted', asy
   assert.equal(result.ok, true);
 });
 
+test('requireAdminOrProductViewer marks isProductViewerOnly true for a product_viewer-only user', async () => {
+  const insertedLogs: any[] = [];
+  const result = await requireAdminOrProductViewer(fakeRequest(), 'events', {
+    getSupabaseRouteClientFn: fakeAuthedUser('viewer-5') as any,
+    createServiceClientFn: makeFakeServiceClient({ role: 'listener', is_admin: false }, { role: 'product_viewer' }, insertedLogs),
+  });
+  assert.equal(result.ok, true);
+  if (result.ok) assert.equal(result.isProductViewerOnly, true);
+});
+
+test('requireAdminOrProductViewer marks isProductViewerOnly false for a full admin (via profiles.role)', async () => {
+  const insertedLogs: any[] = [];
+  const result = await requireAdminOrProductViewer(fakeRequest(), 'events', {
+    getSupabaseRouteClientFn: fakeAuthedUser('admin-2') as any,
+    createServiceClientFn: makeFakeServiceClient({ role: 'admin', is_admin: false }, null, insertedLogs),
+  });
+  assert.equal(result.ok, true);
+  if (result.ok) assert.equal(result.isProductViewerOnly, false);
+});
+
+test('requireAdminOrProductViewer marks isProductViewerOnly false for is_admin=true, even with no role set', async () => {
+  const insertedLogs: any[] = [];
+  const result = await requireAdminOrProductViewer(fakeRequest(), 'events', {
+    getSupabaseRouteClientFn: fakeAuthedUser('admin-3') as any,
+    createServiceClientFn: makeFakeServiceClient({ role: null, is_admin: true }, null, insertedLogs),
+  });
+  assert.equal(result.ok, true);
+  if (result.ok) assert.equal(result.isProductViewerOnly, false);
+});
+
 test('REGRESSION: requireAdmin() with its own defaults still excludes product_viewer', async () => {
   const insertedLogs: any[] = [];
   const result = await requireAdmin(fakeRequest(), undefined, {

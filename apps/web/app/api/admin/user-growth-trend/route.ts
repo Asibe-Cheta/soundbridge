@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { requireAdmin, isAdminAccessDenied } from '@/src/lib/admin-auth';
+import { requireAdminOrProductViewer, isAdminAccessDenied } from '@/src/lib/admin-auth';
 import {
   USER_GROWTH_LAUNCH_DATE,
   buildUserGrowthTrend,
@@ -49,7 +49,7 @@ async function fetchProfileCreatedAts(serviceClient: SupabaseClient): Promise<st
 }
 
 export async function GET(request: NextRequest) {
-  const adminCheck = await requireAdmin(request);
+  const adminCheck = await requireAdminOrProductViewer(request, 'user-growth-trend');
   if (isAdminAccessDenied(adminCheck)) {
     return NextResponse.json(
       { error: adminCheck.error },

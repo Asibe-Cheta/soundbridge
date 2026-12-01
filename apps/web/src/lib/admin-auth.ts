@@ -16,7 +16,7 @@ type CreateServiceClientFn = () => SupabaseClient<any>;
 const DEFAULT_ADMIN_ROLES = ['admin', 'super_admin', 'moderator'] as const;
 
 export type AdminCheckResult =
-  | { ok: true; userId: string; serviceClient: SupabaseClient<any> }
+  | { ok: true; userId: string; serviceClient: SupabaseClient<any>; isProductViewerOnly: boolean }
   | { ok: false; status: number; error: string };
 
 /** Narrows failed admin checks (use instead of `if (!r.ok)` — negation often does not narrow). */
@@ -56,11 +56,16 @@ export async function requireAdmin(
     .maybeSingle();
 
   if (profile?.is_admin === true) {
-    return { ok: true as const, userId: user.id, serviceClient };
+    return { ok: true as const, userId: user.id, serviceClient, isProductViewerOnly: false };
   }
 
   if (profile?.role && allowedRoles.includes(profile.role)) {
-    return { ok: true as const, userId: user.id, serviceClient };
+    return {
+      ok: true as const,
+      userId: user.id,
+      serviceClient,
+      isProductViewerOnly: profile.role === 'product_viewer',
+    };
   }
 
   const { data: userRole } = await serviceClient
@@ -70,7 +75,12 @@ export async function requireAdmin(
     .maybeSingle();
 
   if (userRole?.role && allowedRoles.includes(userRole.role)) {
-    return { ok: true as const, userId: user.id, serviceClient };
+    return {
+      ok: true as const,
+      userId: user.id,
+      serviceClient,
+      isProductViewerOnly: userRole.role === 'product_viewer',
+    };
   }
 
   return { ok: false as const, status: 403, error: 'Forbidden - Admin access required' };
