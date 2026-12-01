@@ -98,7 +98,7 @@ export async function requireAdmin(
  * baked into the gate itself, not left to each route to remember to call
  * separately. A logging failure never blocks the page.
  */
-export const PRODUCT_VIEWER_ROLES = [...DEFAULT_ADMIN_ROLES, 'product_viewer'] as const;
+const PRODUCT_VIEWER_ROLES = [...DEFAULT_ADMIN_ROLES, 'product_viewer'] as const;
 
 export async function requireAdminOrProductViewer(
   request: NextRequest,

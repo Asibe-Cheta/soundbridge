@@ -172,36 +172,3 @@ export async function getSupabaseRouteClient(request: NextRequest, requireAuth =
   };
 }
 
-/**
- * Cookie-only auth read for Server Components (layouts/pages), which get
- * no NextRequest to pull a bearer header from -- a page navigation is
- * always cookie auth, so this skips getSupabaseRouteClient's bearer-token
- * branch entirely rather than fabricating a fake request to satisfy it.
- */
-export async function getSupabaseServerComponentAuth(): Promise<SupabaseRouteAuth> {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-  if (!supabaseUrl || !supabaseAnonKey) {
-    throw new Error('Supabase environment variables are not configured');
-  }
-
-  const cookieStore = await cookies();
-  const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
-    cookies: {
-      get(name: string) {
-        return cookieStore.get(name)?.value;
-      },
-      set() {
-        // Server Components cannot set cookies; nothing to refresh here.
-      },
-      remove() {
-        // Same as set() -- a no-op outside a Route Handler/middleware.
-      },
-    },
-  });
-
-  const { data, error } = await supabase.auth.getUser();
-  return { supabase, user: data?.user ?? null, error: error ?? null, mode: 'cookie' };
-}
-

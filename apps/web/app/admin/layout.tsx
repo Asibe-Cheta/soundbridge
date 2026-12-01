@@ -1,17 +1,19 @@
-import { redirect } from 'next/navigation';
-import { AdminShellClient } from '@/src/components/admin/AdminShellClient';
-import { checkAdminServerGate } from '@/src/lib/admin-server-gate';
+'use client';
 
-export default async function AdminLayout({
+import { AdminSidebar } from '@/src/components/admin/AdminSidebar';
+import { useTheme } from '@/src/contexts/ThemeContext';
+
+export default function AdminLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const gate = await checkAdminServerGate();
+  const { theme } = useTheme();
 
-  if (!gate.ok) {
-    redirect(gate.reason === 'unauthenticated' ? '/login' : '/');
-  }
-
-  return <AdminShellClient>{children}</AdminShellClient>;
+  return (
+    <div className={`min-h-screen flex flex-col lg:flex-row ${theme === 'dark' ? 'bg-gray-900' : 'bg-gray-50'}`}>
+      <AdminSidebar />
+      <main className="flex-1 min-w-0">{children}</main>
+    </div>
+  );
 }
