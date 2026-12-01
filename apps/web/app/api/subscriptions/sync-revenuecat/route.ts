@@ -66,7 +66,7 @@ export async function POST(request: NextRequest) {
     // Current tier from profile
     const { data: profile, error: profileError } = await service
       .from('profiles')
-      .select('subscription_tier, subscription_status, subscription_period_end, subscription_renewal_date, early_adopter, revenuecat_customer_id, updated_at')
+      .select('subscription_tier, subscription_status, subscription_period_end, subscription_renewal_date, revenuecat_customer_id, stripe_subscription_id, updated_at')
       .eq('id', user.id)
       .single();
 
@@ -102,11 +102,11 @@ export async function POST(request: NextRequest) {
 
     if (shouldPreserveGrantOnRevenueCatSync(profile, resolved)) {
       console.log(
-        '[sync-revenuecat] RevenueCat has no record of this early-adopter grant holder; leaving grant untouched:',
+        '[sync-revenuecat] RevenueCat has no active entitlement for this grant holder; leaving grant untouched:',
         user.id,
       );
       return NextResponse.json(
-        { success: true, tier: previousTier, skipped: 'early_adopter_grant_no_rc_record' },
+        { success: true, tier: previousTier, skipped: 'grant_no_rc_record' },
         { status: 200, headers: CORS_HEADERS }
       );
     }

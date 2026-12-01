@@ -264,20 +264,31 @@ export async function resolveRevenueCatSubscriptionTier(
  * shows no active premium/unlimited entitlement for this user -- whether
  * because RevenueCat has no customer record at all (a 404) or because a
  * known customer simply has nothing active (an empty/inactive entitlements
- * list; both map to `resolved.tier === 'free'`) -- AND the profile holds a
- * non-expired grant RevenueCat was never meant to resolve: early_adopter =
- * true, no revenuecat_customer_id, and a future subscription_period_end. A
- * real active entitlement (resolved.tier !== 'free') always proceeds to the
- * write, so a genuine purchase still upgrades or changes the tier; an
- * already-expired grant is also left to proceed, so it still gets
- * downgraded as normal.
+ * list; both map to `resolved.tier === 'free'`) -- AND either:
+ *
+ *  - the profile has a real, currently active/trialing Stripe subscription
+ *    (stripe_subscription_id set, subscription_status active|trialing) --
+ *    a paying web subscriber has no reason to have a RevenueCat record at
+ *    all, so RC reporting "free" here is RC simply not knowing about them,
+ *    not evidence their subscription lapsed; or
+ *  - the profile holds a non-expired manual grant RevenueCat was never
+ *    meant to resolve: no revenuecat_customer_id, and a future
+ *    subscription_period_end -- any such grant now, not only
+ *    early_adopter = true ones (comped accounts, founding members, staff
+ *    get the same protection early adopters already had).
+ *
+ * A real active entitlement (resolved.tier !== 'free') always proceeds to
+ * the write, so a genuine purchase still upgrades or changes the tier; an
+ * already-expired grant (Stripe or manual) is also left to proceed, so it
+ * still gets downgraded as normal.
  */
 export function shouldPreserveGrantOnRevenueCatSync(
   profile:
     | {
-        early_adopter?: boolean | string | number | null;
         revenuecat_customer_id?: string | null;
         subscription_period_end?: string | null;
+        stripe_subscription_id?: string | null;
+        subscription_status?: string | null;
       }
     | null
     | undefined,
@@ -286,9 +297,11 @@ export function shouldPreserveGrantOnRevenueCatSync(
   if (resolved.tier !== 'free') return false;
   if (!profile) return false;
 
-  const isEarlyAdopter =
-    profile.early_adopter === true || profile.early_adopter === 'true' || profile.early_adopter === 1;
-  if (!isEarlyAdopter) return false;
+  const status = (profile.subscription_status ?? '').toLowerCase();
+  if (profile.stripe_subscription_id && (status === 'active' || status === 'trialing')) {
+    return true;
+  }
+
   if (profile.revenuecat_customer_id) return false;
   if (!profile.subscription_period_end) return false;
 

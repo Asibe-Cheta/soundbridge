@@ -66,74 +66,128 @@ test('picks the latest expiry among multiple active items of the same tier', () 
   assert.equal(result.periodEnd, new Date(later).toISOString());
 });
 
-// shouldPreserveGrantOnRevenueCatSync -- guards an early-adopter grant
-// (period_end set, no stripe/revenuecat ids) against being wiped by
-// RevenueCat reporting no active premium/unlimited entitlement, whether
-// that's a 404 (no customer record) or a known customer with an
-// empty/inactive entitlements list -- both resolve to tier: 'free', which
-// is what /sync-revenuecat would otherwise read as a real downgrade.
+// shouldPreserveGrantOnRevenueCatSync -- guards (a) any manual grant with a
+// future period_end and no revenuecat_customer_id, and (b) any active/
+// trialing Stripe subscriber, against being wiped by RevenueCat reporting
+// no active premium/unlimited entitlement, whether that's a 404 (no
+// customer record) or a known customer with an empty/inactive entitlements
+// list -- both resolve to tier: 'free', which is what /sync-revenuecat
+// would otherwise read as a real downgrade. Widened 2026-12-01 to drop the
+// early_adopter requirement (comped accounts, founding members, staff get
+// the same protection) and to add the Stripe branch (paying web subscribers
+// have no reason to have a RevenueCat record at all).
 
 const futureIso = new Date(Date.now() + 1000 * 60 * 60 * 24 * 30).toISOString();
 const pastIso = new Date(Date.now() - 1000 * 60 * 60 * 24).toISOString();
 
-test('early adopter with a future period end and no active RC entitlement (404 or empty/inactive list) keeps tier and dates', () => {
+test('a manual grant (future period end, no RC id) keeps tier and dates on a 404-shaped result -- early_adopter is irrelevant now', () => {
   // resolveRevenueCatSubscriptionTier maps a 404 straight to tier: 'free'.
   const preserve = shouldPreserveGrantOnRevenueCatSync(
-    { early_adopter: true, revenuecat_customer_id: null, subscription_period_end: futureIso },
+    { revenuecat_customer_id: null, subscription_period_end: futureIso },
     { tier: 'free' },
   );
   assert.equal(preserve, true);
 });
 
-test('early adopter with a future period end and a known RC customer with an empty entitlements list also keeps tier and dates', () => {
+test('a manual grant also keeps tier and dates when a known RC customer has an empty entitlements list', () => {
   // A known customer (not a 404) who opened the app but has no active
   // premium/unlimited entitlement -- resolveTierFromEntitlements resolves
   // this through the real production code path, landing on the same
   // tier: 'free' as the 404 case.
   const resolved = resolveTierFromEntitlements(lookupMap({ ent_premium: 'premium_features' }), []);
   const preserve = shouldPreserveGrantOnRevenueCatSync(
-    { early_adopter: true, revenuecat_customer_id: null, subscription_period_end: futureIso },
+    { revenuecat_customer_id: null, subscription_period_end: futureIso },
     resolved,
   );
   assert.equal(preserve, true);
 });
 
-test('early adopter with a real active RC entitlement is updated (a real tier always proceeds)', () => {
+test('a real active RC entitlement always proceeds to the write, manual grant or not', () => {
   const preserve = shouldPreserveGrantOnRevenueCatSync(
-    { early_adopter: true, revenuecat_customer_id: null, subscription_period_end: futureIso },
+    { revenuecat_customer_id: null, subscription_period_end: futureIso },
     { tier: 'premium' },
   );
   assert.equal(preserve, false);
 });
 
-test('non-early-adopter with no active RC entitlement is still set to free (no grant to preserve)', () => {
+test('a manual grant with an expired period end is still downgraded', () => {
   const preserve = shouldPreserveGrantOnRevenueCatSync(
-    { early_adopter: false, revenuecat_customer_id: null, subscription_period_end: futureIso },
+    { revenuecat_customer_id: null, subscription_period_end: pastIso },
     { tier: 'free' },
   );
   assert.equal(preserve, false);
 });
 
-test('early adopter with an expired period end is still downgraded', () => {
+test('a profile that already has a revenuecat_customer_id is not treated as an unresolved manual grant', () => {
   const preserve = shouldPreserveGrantOnRevenueCatSync(
-    { early_adopter: true, revenuecat_customer_id: null, subscription_period_end: pastIso },
+    { revenuecat_customer_id: 'rc_123', subscription_period_end: futureIso },
     { tier: 'free' },
   );
   assert.equal(preserve, false);
 });
 
-test('early adopter who already has a revenuecat_customer_id is not treated as an unresolved grant', () => {
+test('no period end at all (a true permanent grant) is not covered by this guard -- that is hasManualPermanentSubscriptionGrant\'s job', () => {
   const preserve = shouldPreserveGrantOnRevenueCatSync(
-    { early_adopter: true, revenuecat_customer_id: 'rc_123', subscription_period_end: futureIso },
+    { revenuecat_customer_id: null, subscription_period_end: null },
     { tier: 'free' },
   );
   assert.equal(preserve, false);
 });
 
-test('early adopter with no period end at all (a true permanent grant) is not covered by this guard', () => {
+test('a profile with neither a manual grant nor a Stripe subscription is set to free (nothing to preserve)', () => {
   const preserve = shouldPreserveGrantOnRevenueCatSync(
-    { early_adopter: true, revenuecat_customer_id: null, subscription_period_end: null },
+    { revenuecat_customer_id: null, subscription_period_end: null, stripe_subscription_id: null },
     { tier: 'free' },
   );
   assert.equal(preserve, false);
+});
+
+// Stripe branch: a paying web subscriber with no RevenueCat record.
+
+test('an active Stripe subscriber with no RC entitlement keeps their tier', () => {
+  const preserve = shouldPreserveGrantOnRevenueCatSync(
+    { stripe_subscription_id: 'sub_123', subscription_status: 'active' },
+    { tier: 'free' },
+  );
+  assert.equal(preserve, true);
+});
+
+test('a trialing Stripe subscriber with no RC entitlement keeps their tier', () => {
+  const preserve = shouldPreserveGrantOnRevenueCatSync(
+    { stripe_subscription_id: 'sub_123', subscription_status: 'trialing' },
+    { tier: 'free' },
+  );
+  assert.equal(preserve, true);
+});
+
+test('Stripe subscription_status is matched case-insensitively', () => {
+  const preserve = shouldPreserveGrantOnRevenueCatSync(
+    { stripe_subscription_id: 'sub_123', subscription_status: 'ACTIVE' },
+    { tier: 'free' },
+  );
+  assert.equal(preserve, true);
+});
+
+test('a cancelled Stripe subscriber with no RC entitlement is not protected -- stripe_subscription_id alone is not enough', () => {
+  const preserve = shouldPreserveGrantOnRevenueCatSync(
+    { stripe_subscription_id: 'sub_123', subscription_status: 'cancelled' },
+    { tier: 'free' },
+  );
+  assert.equal(preserve, false);
+});
+
+test('a real active RC entitlement overrides an active Stripe subscriber too -- a genuine purchase still updates the tier', () => {
+  const preserve = shouldPreserveGrantOnRevenueCatSync(
+    { stripe_subscription_id: 'sub_123', subscription_status: 'active' },
+    { tier: 'premium' },
+  );
+  assert.equal(preserve, false);
+});
+
+test('an active Stripe subscriber is protected even with a revenuecat_customer_id set (RC knows them but reports free)', () => {
+  const preserve = shouldPreserveGrantOnRevenueCatSync(
+    { stripe_subscription_id: 'sub_123', subscription_status: 'active', revenuecat_customer_id: 'rc_123' },
+    { tier: 'free' },
+  );
+  assert.equal(preserve, true);
 });
