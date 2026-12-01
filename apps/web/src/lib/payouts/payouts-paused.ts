@@ -22,3 +22,28 @@ export function payoutsPausedResponse(extraHeaders?: HeadersInit): NextResponse 
     { status: 503, headers: extraHeaders },
   );
 }
+
+export type PayoutRail = 'fincra' | 'stripe';
+
+/**
+ * Per-rail kill switches, independent of PAYOUTS_PAUSED above -- so one
+ * rail (Stripe) can be opened for testing while the other (Fincra) stays
+ * paused, or vice versa. Same default-paused posture: each requires its
+ * own env var to be the literal string 'false' before that rail's
+ * transfers can run.
+ */
+export function isRailPaused(rail: PayoutRail): boolean {
+  const envVar = rail === 'fincra' ? 'PAYOUTS_PAUSED_FINCRA' : 'PAYOUTS_PAUSED_STRIPE';
+  return process.env[envVar] !== 'false';
+}
+
+export function railPausedResponse(rail: PayoutRail, extraHeaders?: HeadersInit): NextResponse {
+  const railLabel = rail === 'fincra' ? 'Fincra' : 'Stripe';
+  return NextResponse.json(
+    {
+      success: false,
+      error: `${railLabel} payouts are temporarily paused for a security review. Please check back shortly.`,
+    },
+    { status: 503, headers: extraHeaders },
+  );
+}

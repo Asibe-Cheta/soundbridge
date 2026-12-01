@@ -14,7 +14,7 @@ import { decryptSecret } from '@/src/lib/encryption';
 import { createFincraTransfer, isFincraCurrency } from '@/src/lib/fincra';
 import type { FincraApiExchange } from '@/src/lib/fincra-api-exchange';
 import { checkCreatorPayoutFraud, notifyAdminPayoutBlocked } from '@/src/lib/payout-fraud-guard';
-import { arePayoutsPaused, payoutsPausedResponse } from '@/src/lib/payouts/payouts-paused';
+import { isRailPaused, railPausedResponse } from '@/src/lib/payouts/payouts-paused';
 import {
   assertFincraDestinationMinimum,
   estimateFincraPayoutAmount,
@@ -201,9 +201,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: mfa.error }, { status: mfa.status, headers: corsHeaders });
     }
 
-    if (arePayoutsPaused()) {
-      return payoutsPausedResponse(corsHeaders);
-    }
+    // Pause state is checked per-rail, below, once the request's rail is known --
+    // not here, so one rail can be opened independently of the other.
 
     // Parse request body (support both payout_request_id trigger and single/batch payloads)
     let body: Record<string, unknown>;
@@ -277,6 +276,10 @@ export async function POST(request: NextRequest) {
           { error: `Bank currency ${targetCurrency} is not supported for Fincra payout` },
           { status: 400, headers: corsHeaders }
         );
+      }
+
+      if (isRailPaused('fincra')) {
+        return railPausedResponse('fincra', corsHeaders);
       }
 
       // Use plaintext for payout provider: we currently store plaintext; if encrypted, toPlaintext decrypts.
@@ -389,6 +392,10 @@ export async function POST(request: NextRequest) {
             { error: `Unsupported payout currency for Fincra: ${currency}` },
             { status: 400, headers: corsHeaders }
           );
+        }
+
+        if (isRailPaused('fincra')) {
+          return railPausedResponse('fincra', corsHeaders);
         }
 
         const manualSource = String(singlePayoutParams.sourceCurrency ?? 'USD').toUpperCase();
