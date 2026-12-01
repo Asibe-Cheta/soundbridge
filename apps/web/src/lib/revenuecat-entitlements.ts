@@ -258,6 +258,43 @@ export async function resolveRevenueCatSubscriptionTier(
   }
 }
 
+/**
+ * Whether a /sync-revenuecat write should be skipped entirely, leaving the
+ * profile's current tier and dates untouched. True only when RevenueCat
+ * shows no active premium/unlimited entitlement for this user -- whether
+ * because RevenueCat has no customer record at all (a 404) or because a
+ * known customer simply has nothing active (an empty/inactive entitlements
+ * list; both map to `resolved.tier === 'free'`) -- AND the profile holds a
+ * non-expired grant RevenueCat was never meant to resolve: early_adopter =
+ * true, no revenuecat_customer_id, and a future subscription_period_end. A
+ * real active entitlement (resolved.tier !== 'free') always proceeds to the
+ * write, so a genuine purchase still upgrades or changes the tier; an
+ * already-expired grant is also left to proceed, so it still gets
+ * downgraded as normal.
+ */
+export function shouldPreserveGrantOnRevenueCatSync(
+  profile:
+    | {
+        early_adopter?: boolean | string | number | null;
+        revenuecat_customer_id?: string | null;
+        subscription_period_end?: string | null;
+      }
+    | null
+    | undefined,
+  resolved: Pick<ResolvedRevenueCatSubscription, 'tier'>,
+): boolean {
+  if (resolved.tier !== 'free') return false;
+  if (!profile) return false;
+
+  const isEarlyAdopter =
+    profile.early_adopter === true || profile.early_adopter === 'true' || profile.early_adopter === 1;
+  if (!isEarlyAdopter) return false;
+  if (profile.revenuecat_customer_id) return false;
+  if (!profile.subscription_period_end) return false;
+
+  return new Date(profile.subscription_period_end).getTime() > Date.now();
+}
+
 export async function hasManualPermanentSubscriptionGrant(
   supabase: SupabaseClient,
   userId: string

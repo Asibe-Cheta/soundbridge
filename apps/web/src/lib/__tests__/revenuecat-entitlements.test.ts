@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveTierFromEntitlements } from '../revenuecat-entitlements';
+import { resolveTierFromEntitlements, shouldPreserveGrantOnRevenueCatSync } from '../revenuecat-entitlements';
 
 const FUTURE = Date.now() + 1000 * 60 * 60 * 24;
 const PAST = Date.now() - 1000 * 60 * 60 * 24;
@@ -64,4 +64,76 @@ test('picks the latest expiry among multiple active items of the same tier', () 
   ]);
   assert.equal(result.tier, 'premium');
   assert.equal(result.periodEnd, new Date(later).toISOString());
+});
+
+// shouldPreserveGrantOnRevenueCatSync -- guards an early-adopter grant
+// (period_end set, no stripe/revenuecat ids) against being wiped by
+// RevenueCat reporting no active premium/unlimited entitlement, whether
+// that's a 404 (no customer record) or a known customer with an
+// empty/inactive entitlements list -- both resolve to tier: 'free', which
+// is what /sync-revenuecat would otherwise read as a real downgrade.
+
+const futureIso = new Date(Date.now() + 1000 * 60 * 60 * 24 * 30).toISOString();
+const pastIso = new Date(Date.now() - 1000 * 60 * 60 * 24).toISOString();
+
+test('early adopter with a future period end and no active RC entitlement (404 or empty/inactive list) keeps tier and dates', () => {
+  // resolveRevenueCatSubscriptionTier maps a 404 straight to tier: 'free'.
+  const preserve = shouldPreserveGrantOnRevenueCatSync(
+    { early_adopter: true, revenuecat_customer_id: null, subscription_period_end: futureIso },
+    { tier: 'free' },
+  );
+  assert.equal(preserve, true);
+});
+
+test('early adopter with a future period end and a known RC customer with an empty entitlements list also keeps tier and dates', () => {
+  // A known customer (not a 404) who opened the app but has no active
+  // premium/unlimited entitlement -- resolveTierFromEntitlements resolves
+  // this through the real production code path, landing on the same
+  // tier: 'free' as the 404 case.
+  const resolved = resolveTierFromEntitlements(lookupMap({ ent_premium: 'premium_features' }), []);
+  const preserve = shouldPreserveGrantOnRevenueCatSync(
+    { early_adopter: true, revenuecat_customer_id: null, subscription_period_end: futureIso },
+    resolved,
+  );
+  assert.equal(preserve, true);
+});
+
+test('early adopter with a real active RC entitlement is updated (a real tier always proceeds)', () => {
+  const preserve = shouldPreserveGrantOnRevenueCatSync(
+    { early_adopter: true, revenuecat_customer_id: null, subscription_period_end: futureIso },
+    { tier: 'premium' },
+  );
+  assert.equal(preserve, false);
+});
+
+test('non-early-adopter with no active RC entitlement is still set to free (no grant to preserve)', () => {
+  const preserve = shouldPreserveGrantOnRevenueCatSync(
+    { early_adopter: false, revenuecat_customer_id: null, subscription_period_end: futureIso },
+    { tier: 'free' },
+  );
+  assert.equal(preserve, false);
+});
+
+test('early adopter with an expired period end is still downgraded', () => {
+  const preserve = shouldPreserveGrantOnRevenueCatSync(
+    { early_adopter: true, revenuecat_customer_id: null, subscription_period_end: pastIso },
+    { tier: 'free' },
+  );
+  assert.equal(preserve, false);
+});
+
+test('early adopter who already has a revenuecat_customer_id is not treated as an unresolved grant', () => {
+  const preserve = shouldPreserveGrantOnRevenueCatSync(
+    { early_adopter: true, revenuecat_customer_id: 'rc_123', subscription_period_end: futureIso },
+    { tier: 'free' },
+  );
+  assert.equal(preserve, false);
+});
+
+test('early adopter with no period end at all (a true permanent grant) is not covered by this guard', () => {
+  const preserve = shouldPreserveGrantOnRevenueCatSync(
+    { early_adopter: true, revenuecat_customer_id: null, subscription_period_end: null },
+    { tier: 'free' },
+  );
+  assert.equal(preserve, false);
 });

@@ -18,6 +18,7 @@ import {
 import {
   hasManualPermanentSubscriptionGrant,
   resolveRevenueCatSubscriptionTier,
+  shouldPreserveGrantOnRevenueCatSync,
 } from '@/src/lib/revenuecat-entitlements';
 
 const CORS_HEADERS = {
@@ -65,7 +66,7 @@ export async function POST(request: NextRequest) {
     // Current tier from profile
     const { data: profile, error: profileError } = await service
       .from('profiles')
-      .select('subscription_tier, subscription_status, subscription_period_end, subscription_renewal_date, updated_at')
+      .select('subscription_tier, subscription_status, subscription_period_end, subscription_renewal_date, early_adopter, revenuecat_customer_id, updated_at')
       .eq('id', user.id)
       .single();
 
@@ -98,6 +99,18 @@ export async function POST(request: NextRequest) {
         { status: 502, headers: CORS_HEADERS }
       );
     }
+
+    if (shouldPreserveGrantOnRevenueCatSync(profile, resolved)) {
+      console.log(
+        '[sync-revenuecat] RevenueCat has no record of this early-adopter grant holder; leaving grant untouched:',
+        user.id,
+      );
+      return NextResponse.json(
+        { success: true, tier: previousTier, skipped: 'early_adopter_grant_no_rc_record' },
+        { status: 200, headers: CORS_HEADERS }
+      );
+    }
+
     const tier = resolved.tier;
 
     // Update profile -- service role, the verified tier only.
