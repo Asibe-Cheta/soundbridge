@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import {
+  Activity,
   Award,
   BadgeCheck,
   BarChart3,
@@ -23,6 +24,7 @@ import {
   Lightbulb,
   Landmark,
   LayoutDashboard,
+  LineChart,
   Mail,
   Menu,
   Music,
@@ -40,6 +42,8 @@ import {
   X,
 } from 'lucide-react';
 import { useTheme } from '@/src/contexts/ThemeContext';
+import { useAdminRole } from '@/src/hooks/useAdminRole';
+import { filterNavItemsForRole } from '@/src/lib/admin-nav';
 
 const NAV_ITEMS = [
   { href: '/admin/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -72,6 +76,8 @@ const NAV_ITEMS = [
   { href: '/admin/institutional-access', label: 'Institutional Access', icon: Building2 },
   { href: '/admin/founding-members', label: 'Founding Members', icon: Crown },
   { href: '/admin/surveys/notifications', label: 'Surveys', icon: ClipboardList },
+  { href: '/admin/product/growth-retention', label: 'Growth & Retention', icon: LineChart },
+  { href: '/admin/product/engagement', label: 'Engagement', icon: Activity },
 ] as const;
 
 const STORAGE_KEY = 'admin-sidebar-collapsed';
@@ -90,6 +96,8 @@ export function AdminSidebar() {
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const { role } = useAdminRole();
+  const visibleNavItems = filterNavItemsForRole(NAV_ITEMS, role);
 
   useEffect(() => {
     try {
@@ -138,7 +146,7 @@ export function AdminSidebar() {
       </div>
 
       <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-0.5">
-        {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+        {visibleNavItems.map(({ href, label, icon: Icon }) => {
           const activeItem = isActive(pathname, href);
           return (
             <Link
@@ -206,7 +214,7 @@ export function AdminSidebar() {
           </button>
         </div>
         <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-0.5">
-          {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+          {visibleNavItems.map(({ href, label, icon: Icon }) => {
             const activeItem = isActive(pathname, href);
             return (
               <Link

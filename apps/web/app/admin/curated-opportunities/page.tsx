@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { useTheme } from '@/src/contexts/ThemeContext';
 import { fetchWithSupabaseAuth } from '@/src/lib/fetch-with-supabase-auth';
+import { useAdminRole } from '@/src/hooks/useAdminRole';
 import { Lightbulb, Loader2, RefreshCw } from 'lucide-react';
 
 type Opportunity = {
@@ -27,6 +28,10 @@ const TYPES = [
 
 export default function AdminCuratedOpportunitiesPage() {
   const { theme } = useTheme();
+  const { role } = useAdminRole();
+  // Hidden by default until the role is confirmed -- same "hide until known"
+  // default as AdminSidebar's nav filtering, not "show until proven otherwise".
+  const canWrite = role !== null && !role.isProductViewerOnly;
   const dark = theme === 'dark';
   const card = dark ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200';
   const text = dark ? 'text-white' : 'text-gray-900';
@@ -126,6 +131,7 @@ export default function AdminCuratedOpportunitiesPage() {
 
       {error ? <p className="mb-4 text-red-500">{error}</p> : null}
 
+      {canWrite && (
       <form onSubmit={(e) => void submit(e)} className={`rounded-lg border p-5 mb-8 ${card}`}>
         <h2 className={`font-semibold mb-4 ${text}`}>Add opportunity</h2>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -205,6 +211,7 @@ export default function AdminCuratedOpportunitiesPage() {
           {saving ? 'Saving…' : 'Add opportunity'}
         </button>
       </form>
+      )}
 
       {loading ? (
         <p className={muted}>Loading…</p>
