@@ -82,7 +82,7 @@ export async function POST(request: NextRequest) {
 
     // Check account status with Stripe
     const account = await stripe.accounts.retrieve(bankAccount.stripe_account_id);
-    
+
     console.log('🔍 Stripe account status check:', {
       accountId: account.id,
       chargesEnabled: account.charges_enabled,
@@ -91,15 +91,21 @@ export async function POST(request: NextRequest) {
       requirements: account.requirements
     });
 
-    // Update database with current status
-    const verificationStatus = account.charges_enabled ? 'verified' : 'pending';
-    const isVerified = account.charges_enabled;
+    // payouts_enabled, not charges_enabled: this account exists to receive
+    // transfers, and an account can have one enabled without the other.
+    // requirements.currently_due is what's actually blocking it, surfaced
+    // to the admin payouts list as "not ready: <reason>" instead of a
+    // generic pending status.
+    const currentlyDue = account.requirements?.currently_due ?? [];
+    const verificationStatus = account.payouts_enabled ? 'verified' : 'pending';
+    const isVerified = account.payouts_enabled;
 
     const { error: updateError } = await (supabase
       .from('creator_bank_accounts') as any)
       .update({
         verification_status: verificationStatus,
         is_verified: isVerified,
+        stripe_requirements_due: currentlyDue,
         updated_at: new Date().toISOString()
       })
       .eq('user_id', user.id);

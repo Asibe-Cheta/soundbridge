@@ -1,9 +1,39 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { stripe } from '@/src/lib/stripe';
 import { getSupabaseRouteClient } from '@/src/lib/api-auth';
+import { isTransferableConnectCountry } from '@/src/lib/stripe-connect-countries';
+
+/**
+ * Currency Stripe assigns a new Express account by default for that
+ * country. Covers every country in TRANSFERABLE_CONNECT_COUNTRIES.
+ */
+const CURRENCY_BY_COUNTRY: Record<string, string> = {
+  US: 'USD',
+  GB: 'GBP',
+  CA: 'CAD',
+  CH: 'CHF',
+  LI: 'CHF',
+  IS: 'ISK',
+  NO: 'NOK',
+  SE: 'SEK',
+  DK: 'DKK',
+  PL: 'PLN',
+  CZ: 'CZK',
+  HU: 'HUF',
+  RO: 'RON',
+  BG: 'BGN',
+  // Eurozone (includes Croatia, which adopted EUR in 2023)
+  AT: 'EUR', BE: 'EUR', HR: 'EUR', CY: 'EUR', EE: 'EUR', FI: 'EUR',
+  FR: 'EUR', DE: 'EUR', GR: 'EUR', IE: 'EUR', IT: 'EUR', LV: 'EUR',
+  LT: 'EUR', LU: 'EUR', MT: 'EUR', NL: 'EUR', PT: 'EUR', SK: 'EUR',
+  SI: 'EUR', ES: 'EUR',
+};
+
+function getCurrencyForCountry(countryCode: string): string {
+  return CURRENCY_BY_COUNTRY[countryCode.toUpperCase()] || 'USD';
+}
 
 export async function POST(request: NextRequest) {
-  // Add CORS headers for mobile app
   const corsHeaders = {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
@@ -11,7 +41,6 @@ export async function POST(request: NextRequest) {
   };
 
   try {
-    // Use the correct auth method (same as tipping system and other working endpoints)
     const { supabase, user, error: authError } = await getSupabaseRouteClient(request, true);
 
     if (authError || !user) {
@@ -29,17 +58,31 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Parse request body once (consuming it twice would make the second read empty)
-    const body = await request.json().catch(() => ({}));
-    const requestCountry = body.country || body.Country || 'US';
-    const setupMode = body.setupMode || 'deferred';
+    // Country comes from the creator's own profile, never the request body --
+    // a client-supplied country let anyone claim any country regardless of
+    // where they actually are, including ones this platform can never
+    // transfer money to.
+    const { data: profile, error: profileError } = await supabase
+      .from('profiles')
+      .select('country_code')
+      .eq('id', user.id)
+      .single();
 
-    // Validate country code (Stripe supports specific countries)
-    const supportedCountries = ['US', 'GB', 'CA', 'AU', 'DE', 'FR', 'ES', 'IT', 'NL', 'SE', 'NO', 'DK', 'FI', 'BE', 'AT', 'CH', 'IE', 'PT', 'LU', 'SI', 'SK', 'CZ', 'PL', 'HU', 'GR', 'CY', 'MT', 'EE', 'LV', 'LT', 'JP', 'SG', 'HK', 'MY', 'TH', 'NZ'];
-
-    if (!supportedCountries.includes(requestCountry)) {
+    if (profileError || !profile?.country_code) {
       return NextResponse.json(
-        { error: `Country ${requestCountry} not supported by Stripe Connect` },
+        { error: 'Your profile has no country set. Please set your country in your profile before connecting a payout account.' },
+        { status: 400, headers: corsHeaders }
+      );
+    }
+
+    const country = String(profile.country_code).toUpperCase();
+
+    if (!isTransferableConnectCountry(country)) {
+      return NextResponse.json(
+        {
+          error: `Payouts to ${country} are not available yet.`,
+          details: 'SoundBridge can currently only pay creators in the US, UK, EEA, Canada, or Switzerland via Stripe. We will let you know when your country is supported.',
+        },
         { status: 400, headers: corsHeaders }
       );
     }
@@ -47,7 +90,7 @@ export async function POST(request: NextRequest) {
     // Create Stripe Connect account
     const account = await stripe.accounts.create({
       type: 'express',
-      country: requestCountry,
+      country,
       email: user.email,
       capabilities: {
         card_payments: { requested: true },
@@ -56,90 +99,14 @@ export async function POST(request: NextRequest) {
       business_type: 'individual',
       individual: {
         email: user.email,
-        // You can add more individual details here
       },
     });
 
-    // Create account link for onboarding
+    // Every account now goes through Stripe's hosted verification -- the
+    // old 'deferred' mode (create the account, skip onboarding, let
+    // is_verified sit at false indefinitely with no way to complete it
+    // later) is removed entirely.
     const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://www.soundbridge.live';
-
-    // DEFERRED ONBOARDING: Skip verification until payout
-    // User can start earning immediately, completes verification when they want to cash out
-    if (setupMode === 'deferred') {
-      // Just save the account ID and redirect back
-      // No onboarding flow needed right now
-      const getCurrencyForCountry = (countryCode: string): string => {
-        const currencyMap: Record<string, string> = {
-          'US': 'USD', 'GB': 'GBP', 'CA': 'CAD', 'AU': 'AUD',
-          'DE': 'EUR', 'FR': 'EUR', 'ES': 'EUR', 'IT': 'EUR', 'NL': 'EUR',
-          'JP': 'JPY', 'SG': 'SGD', 'HK': 'HKD', 'MY': 'MYR', 'TH': 'THB',
-          'NZ': 'NZD', 'CH': 'CHF', 'SE': 'SEK', 'NO': 'NOK', 'DK': 'DKK'
-        };
-        return currencyMap[countryCode] || 'USD';
-      };
-
-      const currency = getCurrencyForCountry(requestCountry);
-
-      // Check if bank account already exists
-      const { data: existingAccount } = await supabase
-        .from('creator_bank_accounts')
-        .select('*')
-        .eq('user_id', user.id)
-        .single();
-
-      let updateError;
-
-      if (existingAccount) {
-        // Update existing record with Stripe account ID
-        const { error } = await supabase
-          .from('creator_bank_accounts')
-          .update({
-            stripe_account_id: account.id,
-            verification_status: 'pending',
-            is_verified: false,
-            updated_at: new Date().toISOString()
-          })
-          .eq('user_id', user.id);
-
-        updateError = error;
-      } else {
-        // Insert new record
-        const { error } = await supabase
-          .from('creator_bank_accounts')
-          .insert({
-            user_id: user.id,
-            stripe_account_id: account.id,
-            verification_status: 'pending',
-            is_verified: false,
-            account_holder_name: user.user_metadata?.display_name || user.email,
-            bank_name: 'Stripe Connect',
-            account_number_encrypted: '',
-            routing_number_encrypted: '',
-            account_type: 'checking',
-            currency: currency
-          });
-
-        updateError = error;
-      }
-
-      if (updateError) {
-        console.error('Error storing Stripe account:', updateError);
-        return NextResponse.json(
-          { error: 'Failed to store account information: ' + updateError.message },
-          { status: 500 }
-        );
-      }
-
-      // Return success without onboarding URL
-      return NextResponse.json({
-        success: true,
-        accountId: account.id,
-        message: 'Stripe Connect account created! You can start earning immediately. Complete verification when you want to withdraw.',
-        skipOnboarding: true
-      }, { headers: corsHeaders });
-    }
-
-    // IMMEDIATE ONBOARDING: Complete verification now (old flow)
     const accountLink = await stripe.accountLinks.create({
       account: account.id,
       refresh_url: `${baseUrl}/profile?tab=revenue&refresh=true`,
@@ -147,24 +114,8 @@ export async function POST(request: NextRequest) {
       type: 'account_onboarding',
     });
 
-    // Store the Stripe account ID in the database
-    // Use the authenticated supabase client from getSupabaseRouteClient
-    // It already handles both web (cookie) and mobile (Bearer token) auth correctly
-    
-    // Get currency based on country
-    const getCurrencyForCountry = (countryCode: string): string => {
-      const currencyMap: Record<string, string> = {
-        'US': 'USD', 'GB': 'GBP', 'CA': 'CAD', 'AU': 'AUD',
-        'DE': 'EUR', 'FR': 'EUR', 'ES': 'EUR', 'IT': 'EUR', 'NL': 'EUR',
-        'JP': 'JPY', 'SG': 'SGD', 'HK': 'HKD', 'MY': 'MYR', 'TH': 'THB',
-        'NZ': 'NZD', 'CH': 'CHF', 'SE': 'SEK', 'NO': 'NOK', 'DK': 'DKK'
-      };
-      return currencyMap[countryCode] || 'USD';
-    };
+    const currency = getCurrencyForCountry(country);
 
-    const currency = getCurrencyForCountry(requestCountry);
-
-    // Check if bank account already exists
     const { data: existingAccount } = await supabase
       .from('creator_bank_accounts')
       .select('*')
@@ -174,20 +125,18 @@ export async function POST(request: NextRequest) {
     let updateError;
 
     if (existingAccount) {
-      // Update existing record with Stripe account ID
       const { error } = await supabase
         .from('creator_bank_accounts')
         .update({
           stripe_account_id: account.id,
           verification_status: 'pending',
           is_verified: false,
-          updated_at: new Date().toISOString()
+          updated_at: new Date().toISOString(),
         })
         .eq('user_id', user.id);
 
       updateError = error;
     } else {
-      // Insert new record
       const { error } = await supabase
         .from('creator_bank_accounts')
         .insert({
@@ -200,7 +149,7 @@ export async function POST(request: NextRequest) {
           account_number_encrypted: '', // Not needed for Stripe Connect
           routing_number_encrypted: '', // Not needed for Stripe Connect
           account_type: 'checking',
-          currency: currency // Dynamic currency based on country
+          currency,
         });
 
       updateError = error;
@@ -208,16 +157,14 @@ export async function POST(request: NextRequest) {
 
     if (updateError) {
       console.error('Error storing Stripe account:', updateError);
-      console.error('Error details:', JSON.stringify(updateError, null, 2));
-      
-      // Check if it's a table not found error
+
       if (updateError.message?.includes('relation "creator_bank_accounts" does not exist')) {
         return NextResponse.json(
           { error: 'Database tables not set up. Please run the database setup script first.' },
           { status: 500 }
         );
       }
-      
+
       return NextResponse.json(
         { error: 'Failed to store account information: ' + updateError.message },
         { status: 500 }
@@ -227,17 +174,16 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       success: true,
       accountId: account.id,
-      onboardingUrl: accountLink.url
+      onboardingUrl: accountLink.url,
     }, { headers: corsHeaders });
-    
+
   } catch (error: any) {
     console.error('Error creating Stripe Connect account:', error);
-    
-    // Provide more specific error messages
+
     if (error.type === 'StripeInvalidRequestError') {
       if (error.message?.includes('Connect')) {
         return NextResponse.json(
-          { 
+          {
             error: 'Stripe Connect not enabled',
             details: 'Your Stripe account needs to be set up for Connect. Please visit https://stripe.com/docs/connect to enable Connect for your account.',
             action: 'enable_connect'
@@ -245,11 +191,10 @@ export async function POST(request: NextRequest) {
           { status: 400 }
         );
       }
-      
-      // Handle platform profile error
+
       if (error.message?.includes('platform-profile') || error.message?.includes('managing losses')) {
         return NextResponse.json(
-          { 
+          {
             error: 'Platform profile setup required',
             details: 'You need to complete your Stripe Connect platform profile setup. Please visit https://dashboard.stripe.com/settings/connect/platform-profile to complete the setup.',
             action: 'setup_platform_profile',
@@ -258,20 +203,20 @@ export async function POST(request: NextRequest) {
           { status: 400 }
         );
       }
-      
+
       return NextResponse.json(
         { error: `Stripe error: ${error.message}` },
         { status: 400 }
       );
     }
-    
+
     if (error.message?.includes('relation') && error.message?.includes('does not exist')) {
       return NextResponse.json(
         { error: 'Database tables not set up. Please run the database setup script first.' },
         { status: 500 }
       );
     }
-    
+
     return NextResponse.json(
       { error: `Internal server error: ${error.message || 'Unknown error'}` },
       { status: 500, headers: corsHeaders }
@@ -279,7 +224,6 @@ export async function POST(request: NextRequest) {
   }
 }
 
-// Handle preflight CORS requests
 export async function OPTIONS(request: NextRequest) {
   return new NextResponse(null, {
     status: 200,

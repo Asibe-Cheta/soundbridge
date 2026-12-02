@@ -43,6 +43,8 @@ type PendingPayoutRequest = {
   estimated_fincra_amount?: number | null;
   estimated_fincra_currency?: string | null;
   request_source_currency?: string | null;
+  payout_ready?: boolean;
+  not_ready_reason?: string | null;
 };
 
 type ProcessingPayoutRequest = PendingPayoutRequest & {
@@ -789,12 +791,18 @@ export default function AdminPayoutsPage() {
                       <span className="inline-block px-2 py-0.5 rounded text-xs bg-gray-700/50 text-gray-200">
                         {p.payout_rail || '—'}
                       </span>
+                      {p.payout_ready === false && (
+                        <div className="mt-1 text-xs text-amber-400 max-w-[220px]" title={p.not_ready_reason ?? undefined}>
+                          Not ready: {p.not_ready_reason ?? 'unknown reason'}
+                        </div>
+                      )}
                     </td>
                     <td className="p-3 text-right">
                       <div className="flex flex-wrap justify-end gap-2">
                         <button
-                          disabled={actionBusy !== null && actionBusy.id === p.id}
+                          disabled={(actionBusy !== null && actionBusy.id === p.id) || p.payout_ready === false}
                           onClick={() => approve(p.id)}
+                          title={p.payout_ready === false ? (p.not_ready_reason ?? 'Not ready') : undefined}
                           className={`px-3 py-1.5 rounded text-xs font-medium ${
                             dark
                               ? 'bg-green-600 hover:bg-green-500 text-white'

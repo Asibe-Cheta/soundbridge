@@ -15,6 +15,7 @@ import { createFincraTransfer, isFincraCurrency } from '@/src/lib/fincra';
 import type { FincraApiExchange } from '@/src/lib/fincra-api-exchange';
 import { checkCreatorPayoutFraud, notifyAdminPayoutBlocked } from '@/src/lib/payout-fraud-guard';
 import { isRailPaused, railPausedResponse } from '@/src/lib/payouts/payouts-paused';
+import { computePayoutNotReadyReason } from '@/src/lib/payouts/payout-readiness';
 import {
   assertFincraDestinationMinimum,
   estimateFincraPayoutAmount,
@@ -537,12 +538,13 @@ export async function GET(request: NextRequest) {
         );
       }
 
-      // Fetch verified bank accounts for these creators (needed when payout_requests.bank_account_id is null)
+      // Fetch bank accounts for these creators, verified or not -- an
+      // unverified row must still show up so the admin list can say
+      // "not ready: <reason>" instead of looking like no account exists.
       const { data: banks } = await supabase
         .from('creator_bank_accounts')
-        .select('id, user_id, bank_name, currency, account_number_encrypted')
-        .in('user_id', creatorIds)
-        .eq('is_verified', true);
+        .select('id, user_id, bank_name, currency, account_number_encrypted, is_verified, stripe_account_id, stripe_requirements_due')
+        .in('user_id', creatorIds);
 
       const banksByUserId = new Map<string, any[]>();
       const bankById = new Map<string, any>();
@@ -563,9 +565,11 @@ export async function GET(request: NextRequest) {
       const enriched = rows.map((r: any) => {
         const creator = profileMap.get(r.creator_id);
 
+        const creatorBanks = banksByUserId.get(r.creator_id) ?? [];
         const chosenBank =
           (r.bank_account_id ? bankById.get(r.bank_account_id) : null) ??
-          (banksByUserId.get(r.creator_id) ?? [])[0] ??
+          creatorBanks.find((b) => b.is_verified) ??
+          creatorBanks[0] ??
           null;
 
         const bankCurrency = (chosenBank?.currency ?? null) ? String(chosenBank.currency).toUpperCase() : null;
@@ -582,6 +586,10 @@ export async function GET(request: NextRequest) {
           bankCurrency && ['NGN', 'GHS', 'KES'].includes(bankCurrency)
             ? 'Fincra'
             : 'Stripe Connect';
+
+        // "Not ready" so the admin UI can disable Approve & Send instead of
+        // letting the click reach the API and fail.
+        const notReadyReason = computePayoutNotReadyReason(payoutRail, chosenBank);
 
         const displayName = (creator?.display_name ?? '').trim() || null;
         const profileEmail = (creator?.email ?? '').trim() || null;
@@ -610,6 +618,8 @@ export async function GET(request: NextRequest) {
           estimated_fincra_amount: fincraEstimate?.fincraAmount ?? null,
           estimated_fincra_currency: fincraEstimate?.destinationCurrency ?? null,
           request_source_currency: requestCurrency,
+          payout_ready: notReadyReason === null,
+          not_ready_reason: notReadyReason,
         };
       });
 

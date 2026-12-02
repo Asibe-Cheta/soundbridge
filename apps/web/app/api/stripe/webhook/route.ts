@@ -64,14 +64,18 @@ export async function POST(request: NextRequest) {
     switch (event.type) {
       case 'account.updated':
         const account = event.data.object;
-        console.log('🔄 Stripe account updated:', account.id, 'charges_enabled:', account.charges_enabled);
-        
-        // Update database with new account status
+        console.log('🔄 Stripe account updated:', account.id, 'payouts_enabled:', account.payouts_enabled);
+
+        // payouts_enabled, not charges_enabled -- this is a payout path, and
+        // the two flags can disagree. requirements.currently_due is stored
+        // so the admin payouts list can show "not ready: <reason>" without
+        // an extra live Stripe call per row.
         const { error: updateError } = await (supabase
           .from('creator_bank_accounts') as any)
           .update({
-            verification_status: account.charges_enabled ? 'verified' : 'pending',
-            is_verified: account.charges_enabled,
+            verification_status: account.payouts_enabled ? 'verified' : 'pending',
+            is_verified: account.payouts_enabled,
+            stripe_requirements_due: account.requirements?.currently_due ?? [],
             updated_at: new Date().toISOString()
           })
           .eq('stripe_account_id', account.id);
