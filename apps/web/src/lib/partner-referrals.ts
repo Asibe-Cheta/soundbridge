@@ -110,7 +110,59 @@ type PartnerAttributionInput = {
    * the same commission-attribution logic as the ?ref= flow, or does nothing if not.
    */
   fanPageCreatorId?: string | null;
+  /**
+   * The auth user's created_at (ISO string). Required to grant an
+   * institutional source (Sound Academy / Abbey Road Institute) — see
+   * isEligibleForFirstInstitutionalGrant below.
+   */
+  createdAt?: string | null;
 };
+
+const INSTITUTIONAL_GRANT_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Sound Academy / Abbey Road Institute attribution runs off
+ * user_metadata.source, which the client can set on itself at any time
+ * (supabase.auth.updateUser — only app_metadata is protected), and this
+ * function can be reached from more than one chokepoint. Restrict the
+ * ORIGINAL grant so repeated or out-of-band calls can't self-grant more
+ * than once, ever:
+ *  1. Only within 24h of account creation (the real signup moment, not
+ *     some later point where the client might have edited its own
+ *     metadata to claim an institutional source after the fact).
+ *  2. Only when no institutional_access row exists yet for this
+ *     (user, institution) pair — active, expired or otherwise. Once one
+ *     exists, this function never grants again; re-activating a lapsed
+ *     grant is handled separately by ensure-partner-benefits, which only
+ *     re-asserts an institution/tier already recorded in an existing row,
+ *     nothing supplied by the caller.
+ */
+export async function isEligibleForFirstInstitutionalGrant(
+  supabase: SupabaseClient,
+  userId: string,
+  institution: string,
+  createdAt?: string | null,
+): Promise<boolean> {
+  if (!createdAt) return false;
+  const createdMs = new Date(createdAt).getTime();
+  if (!Number.isFinite(createdMs) || Date.now() - createdMs > INSTITUTIONAL_GRANT_WINDOW_MS) {
+    return false;
+  }
+
+  const { data, error } = await supabase
+    .from('institutional_access')
+    .select('id')
+    .eq('user_id', userId)
+    .eq('institution', institution)
+    .maybeSingle();
+
+  if (error) {
+    console.error('[partner-referrals] institutional_access eligibility lookup failed:', error.message);
+    return false;
+  }
+
+  return !data;
+}
 
 function normalizeText(value: unknown): string | null {
   if (typeof value !== 'string') return null;
@@ -389,6 +441,11 @@ export async function processPartnerAttribution(
   }
 
   if (isInstitutionalSource(source)) {
+    const eligible = await isEligibleForFirstInstitutionalGrant(supabase, input.userId, source, input.createdAt);
+    if (!eligible) {
+      return;
+    }
+
     const { error } = await supabase.rpc('grant_institutional_access', {
       p_user_id: input.userId,
       p_institution: source,
@@ -412,13 +469,14 @@ export async function processPartnerAttribution(
 
 export async function processPartnerAttributionForAuthUser(
   supabase: SupabaseClient,
-  user: Pick<User, 'id' | 'email' | 'user_metadata'>,
+  user: Pick<User, 'id' | 'email' | 'user_metadata' | 'created_at'>,
   fallback?: { referralCode?: string | null; source?: string | null; fanPageCreatorId?: string | null },
 ) {
   await processPartnerAttribution(supabase, {
     userId: user.id,
     email: user.email,
     metadata: user.user_metadata as Record<string, unknown>,
+    createdAt: user.created_at,
     referralCode: fallback?.referralCode,
     source: fallback?.source,
     fanPageCreatorId: fallback?.fanPageCreatorId,

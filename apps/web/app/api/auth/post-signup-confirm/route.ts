@@ -1,6 +1,6 @@
-import { NextResponse } from 'next/server';
-import { createServerClient, type CookieOptions } from '@supabase/ssr';
+import { NextRequest, NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
+import { getSupabaseRouteClient } from '@/src/lib/api-auth';
 import { createServiceClient } from '@/src/lib/supabase';
 import {
   PARTNER_REFERRAL_COOKIE,
@@ -11,47 +11,30 @@ import {
 import { COMMUNITY_ENTRY_CREATOR_ID_COOKIE } from '@/src/lib/community-entry';
 
 /**
- * Runs once, right after a client-side supabase.auth.verifyOtp({ type: 'signup' })
- * succeeds on /auth/confirm: creates the profile row if needed, attributes any
- * pending partner referral, and reports whether the user still needs onboarding.
- * Relies on the session cookies verifyOtp() just wrote — must be called from the
- * same browser, same origin.
+ * Web: runs once, right after a client-side supabase.auth.verifyOtp({ type: 'signup' })
+ * succeeds on /auth/confirm — relies on the session cookies verifyOtp() just wrote,
+ * called from the same browser, same origin.
+ *
+ * Mobile: called with an Authorization: Bearer <access_token> header right after
+ * supabase.auth.signUp() returns an immediate session (email confirmation is off
+ * for this project, so this is mobile's main path, not just a fallback — see
+ * SoundAcademySignupScreen.tsx / AbbeyRoadSignupScreen.tsx). getSupabaseRouteClient
+ * picks cookie vs bearer mode from the request; either way this creates the profile
+ * row if needed, attributes any pending partner referral or institutional source,
+ * and reports whether the user still needs onboarding.
  */
-export async function POST() {
+export async function POST(request: NextRequest) {
   try {
-    const cookieStore = await cookies();
-    const supabase = createServerClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      {
-        cookies: {
-          get(name: string) {
-            return cookieStore.get(name)?.value;
-          },
-          set(name: string, value: string, options: CookieOptions) {
-            try {
-              cookieStore.set({ name, value, ...options, sameSite: 'lax', path: '/', secure: process.env.NODE_ENV === 'production' });
-            } catch {
-              // Can happen in some request contexts; safe to ignore.
-            }
-          },
-          remove(name: string, options: CookieOptions) {
-            try {
-              cookieStore.set({ name, value: '', ...options, maxAge: 0 });
-            } catch {
-              // Can happen in some request contexts; safe to ignore.
-            }
-          },
-        },
-      }
-    );
-
-    const { data: userData, error: userError } = await supabase.auth.getUser();
-    if (userError || !userData.user) {
+    const { supabase, user, error: authError } = await getSupabaseRouteClient(request, true);
+    if (authError || !user) {
       return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
     }
-    const user = userData.user;
 
+    // Web-only: set by persistPartnerReferralClient() in the browser before signup.
+    // A mobile Bearer-token request sends no cookies, so these all resolve to null
+    // and processPartnerAttributionForAuthUser falls back to user_metadata instead
+    // (which is where mobile's source='sound_academy'/'abbey_road_institute' lives).
+    const cookieStore = await cookies();
     const referralCodeCookie =
       cookieStore.get(PARTNER_REFERRAL_COOKIE)?.value?.trim().toLowerCase() || null;
     const signupSourceCookie =
