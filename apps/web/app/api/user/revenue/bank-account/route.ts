@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { syncFincraWalletWithdrawalMethodsFromCreatorBank } from '@/src/lib/payouts/sync-fincra-withdrawal-method-from-creator-bank';
 import { encryptSecret, decryptIfEncrypted } from '@/src/lib/encryption';
 import { getSupabaseRouteClient } from '@/src/lib/api-auth';
+import { createServiceClient } from '@/src/lib/supabase';
 
 export async function GET(request: NextRequest) {
   try {
@@ -244,9 +245,20 @@ export async function POST(request: NextRequest) {
     // Fincra-rail currencies (NGN/GHS/KES) auto-verify — enforced by the
     // apply_fincra_rail_auto_verification DB trigger, not here, so every client
     // (web, mobile, future) gets the same behavior with nothing to replicate.
+    // Service role, not the user's own session client: this upsert resets
+    // is_verified/verification_status/verification_attempts/account_last4 on
+    // every save (any bank-detail change must force re-verification), and
+    // those four columns are intentionally NOT grantable to `authenticated`
+    // as of 20261125100000_emergency_lock_money_tables.sql -- a user's own
+    // client can no longer set is_verified directly, by design. Writing them
+    // with the user-session client (as this route did before) now fails
+    // outright with "permission denied for table creator_bank_accounts",
+    // since Postgres rejects the whole statement when any referenced column
+    // lacks the privilege, not just those columns. user_id is still the
+    // server-derived, already-authenticated user.id -- never client-supplied.
     const rawAccountNumber = String(bankData.account_number);
     const rawRoutingIdentifier = routingIdentifier || bankData.routing_number || '';
-    const { data, error } = await supabase
+    const { data, error } = await createServiceClient()
       .from('creator_bank_accounts')
       .upsert({
         user_id: user.id,
