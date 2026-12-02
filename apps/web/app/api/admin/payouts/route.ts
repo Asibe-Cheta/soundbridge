@@ -3,11 +3,15 @@
  * 
  * POST /api/admin/payouts/initiate
  * 
- * Allows admins to initiate payouts to creators via Fincra.
- * Supports both single and batch payouts.
+ * Allows admins to initiate payouts to creators via Fincra (NGN/GHS/KES bank
+ * accounts) or Stripe Connect (every other supported country, behind
+ * PAYOUTS_PAUSED_STRIPE). Rail is chosen from the creator's bank_account
+ * currency. Supports both single and batch Fincra payouts; Stripe Connect is
+ * only reachable via payout_request_id.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { requireAdmin, isAdminAccessDenied } from '@/src/lib/admin-auth';
 import { requireFreshMfa } from '@/src/lib/admin-mfa';
 import { decryptSecret } from '@/src/lib/encryption';
@@ -21,6 +25,8 @@ import {
   estimateFincraPayoutAmount,
   resolveFincraPayoutAmount,
 } from '@/src/lib/payouts/fincra-payout-amount';
+import { stripe } from '@/src/lib/stripe';
+import { executeStripeConnectPayout } from '@/src/lib/payouts/stripe-connect-transfer';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -140,6 +146,115 @@ async function initiateFincraPayout(params: {
   return { payout, resolved, customerReference };
 }
 
+/**
+ * Approve-and-send for a Stripe-rail payout_request. Mirrors
+ * initiateFincraPayout's shape (readiness -> pause -> processing -> provider
+ * call -> finalize) but a thrown Stripe error is a definitive, synchronous
+ * failure (no webhook needed to learn that), so unlike the Fincra catch
+ * block this moves the row to 'failed' rather than reverting to 'pending' --
+ * both statuses are retriable from the `payout_request_id` trigger above.
+ */
+async function handleStripeConnectPayoutRequest(
+  supabase: SupabaseClient,
+  corsHeaders: Record<string, string>,
+  params: {
+    payoutRequestId: string;
+    creatorId: string;
+    amount: number;
+    sourceCurrency: string;
+    bank: {
+      currency?: string | null;
+      account_holder_name?: string | null;
+      bank_name?: string | null;
+      is_verified?: boolean | null;
+      stripe_account_id?: string | null;
+      stripe_requirements_due?: string[] | null;
+    };
+  },
+): Promise<NextResponse> {
+  if (!stripe) {
+    return NextResponse.json({ error: 'Stripe is not configured' }, { status: 500, headers: corsHeaders });
+  }
+
+  const notReady = computePayoutNotReadyReason('Stripe Connect', params.bank);
+  if (notReady) {
+    return NextResponse.json({ error: notReady }, { status: 400, headers: corsHeaders });
+  }
+
+  if (isRailPaused('stripe')) {
+    return railPausedResponse('stripe', corsHeaders);
+  }
+
+  await supabase
+    .from('payout_requests')
+    .update({ status: 'processing', processed_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+    .eq('id', params.payoutRequestId);
+
+  const result = await executeStripeConnectPayout({
+    supabase,
+    stripeClient: stripe,
+    payoutRequestId: params.payoutRequestId,
+    creatorId: params.creatorId,
+    amount: params.amount,
+    sourceCurrency: params.sourceCurrency,
+    bank: params.bank,
+    isPaused: isRailPaused('stripe'),
+    reason: `Payout request ${params.payoutRequestId}`,
+  });
+
+  if (result.outcome === 'not_ready' || result.outcome === 'paused') {
+    // Already checked above; only reachable if state changed between the two checks.
+    await supabase
+      .from('payout_requests')
+      .update({ status: 'pending', processed_at: null, updated_at: new Date().toISOString() })
+      .eq('id', params.payoutRequestId);
+    return result.outcome === 'paused'
+      ? railPausedResponse('stripe', corsHeaders)
+      : NextResponse.json({ error: result.reason }, { status: 400, headers: corsHeaders });
+  }
+
+  if (result.outcome === 'failed') {
+    await supabase
+      .from('payout_requests')
+      .update({
+        status: 'failed',
+        updated_at: new Date().toISOString(),
+        rejection_reason: result.error,
+      })
+      .eq('id', params.payoutRequestId);
+    return buildPayoutFailureResponse(new Error(result.error));
+  }
+
+  await supabase
+    .from('payout_requests')
+    .update({
+      status: 'completed',
+      completed_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      stripe_transfer_id: result.transferId,
+      beneficiary_name: params.bank.account_holder_name ?? null,
+      bank_name_snapshot: params.bank.bank_name ?? 'Stripe Connect',
+      bank_currency_snapshot: result.destinationCurrency,
+    })
+    .eq('id', params.payoutRequestId);
+
+  return NextResponse.json(
+    {
+      success: true,
+      message: 'Payout sent via Stripe Connect',
+      payout_request_id: params.payoutRequestId,
+      transfer_id: result.transferId,
+      stripe_amount: result.transferAmount,
+      stripe_currency: result.destinationCurrency,
+      source_amount: result.sourceAmount,
+      source_currency: result.sourceCurrency,
+      converted: result.converted,
+      exchange_rate: result.exchangeRate,
+    },
+    { status: 200, headers: corsHeaders },
+  );
+}
+
 export async function OPTIONS() {
   return NextResponse.json({}, { headers: corsHeaders });
 }
@@ -254,11 +369,14 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      // No is_verified filter here -- an unverified/not-yet-ready row must
+      // still come back so both rails below can report a specific reason
+      // instead of a generic "no bank account" (this used to be a WHERE
+      // clause; each rail now checks verification explicitly).
       let bankQuery = supabase
         .from('creator_bank_accounts')
-        .select('id, currency, account_holder_name, account_number_encrypted, routing_number_encrypted, bank_name, account_last4')
-        .eq('user_id', pr.creator_id)
-        .eq('is_verified', true);
+        .select('id, currency, account_holder_name, account_number_encrypted, routing_number_encrypted, bank_name, account_last4, is_verified, stripe_account_id, stripe_requirements_due')
+        .eq('user_id', pr.creator_id);
       if (pr.bank_account_id) {
         bankQuery = bankQuery.eq('id', pr.bank_account_id);
       }
@@ -266,15 +384,32 @@ export async function POST(request: NextRequest) {
 
       if (bankError || !bankRows?.length) {
         return NextResponse.json(
-          { error: 'No verified bank account found for this creator' },
+          { error: 'No bank account found for this creator' },
           { status: 400, headers: corsHeaders }
         );
       }
       const bank = bankRows[0];
       const targetCurrency = (bank.currency || 'NGN').toUpperCase();
-      if (!['NGN', 'GHS', 'KES'].includes(targetCurrency)) {
+      const isFincraRail = ['NGN', 'GHS', 'KES'].includes(targetCurrency);
+
+      if (!isFincraRail) {
+        return handleStripeConnectPayoutRequest(supabase, corsHeaders, {
+          payoutRequestId: String(payout_request_id),
+          creatorId: pr.creator_id,
+          amount: Number(pr.amount),
+          sourceCurrency: String(pr.currency || 'USD').toUpperCase(),
+          bank,
+        });
+      }
+
+      // Same pure function the Stripe branch uses below, and the admin list
+      // already uses for display -- see payout-readiness.test.ts for the
+      // "Fincra: unverified bank account -> not ready" case this restores
+      // now that the SQL filter above no longer enforces it.
+      const fincraNotReady = computePayoutNotReadyReason('Fincra', bank);
+      if (fincraNotReady) {
         return NextResponse.json(
-          { error: `Bank currency ${targetCurrency} is not supported for Fincra payout` },
+          { error: fincraNotReady },
           { status: 400, headers: corsHeaders }
         );
       }

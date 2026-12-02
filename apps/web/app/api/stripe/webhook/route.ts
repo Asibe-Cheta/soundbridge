@@ -27,6 +27,10 @@ import {
 import { markEarlyAdopterConverted } from '@/src/lib/early-adopter-conversion';
 import { recordReferralConversion } from '@/src/lib/partner-referrals';
 import { hasManualPermanentSubscriptionGrant } from '@/src/lib/revenuecat-entitlements';
+import {
+  reconcileStripeTransferCreated,
+  reconcileStripeTransferReversed,
+} from '@/src/lib/payouts/stripe-connect-transfer';
 
 export async function POST(request: NextRequest) {
   const body = await request.text();
@@ -86,6 +90,43 @@ export async function POST(request: NextRequest) {
           console.log('✅ Account status updated in database');
         }
         break;
+
+      // Creator payout transfers (POST /api/admin/payouts, Stripe Connect
+      // rail). The approve-and-send call already marks the payout_request
+      // completed/failed synchronously, so these are a backstop: a crash
+      // between the Stripe call and that write (transfer.created), or a
+      // transfer pulled back after the fact (transfer.reversed, e.g. from
+      // the Stripe dashboard or a later balance issue on the connected
+      // account). Matched by metadata.payout_request_id, which only transfers
+      // created by that route carry -- nothing else in this codebase calls
+      // stripe.transfers.create.
+      case 'transfer.created': {
+        const transfer = event.data.object as Stripe.Transfer;
+        await reconcileStripeTransferCreated(transfer, supabase);
+        break;
+      }
+
+      case 'transfer.reversed': {
+        const transfer = event.data.object as Stripe.Transfer;
+        await reconcileStripeTransferReversed(transfer, supabase);
+        break;
+      }
+
+      // payout.* fires on the connected account for its own rolling payout
+      // of its whole Stripe balance to its bank -- it is NOT 1:1 with a
+      // single transfer/payout_request (Stripe aggregates balance activity),
+      // so these are logged for manual review only and never drive an
+      // automatic status change: doing so without a reliable link would risk
+      // reversing or completing the wrong payout_request.
+      case 'payout.failed':
+      case 'payout.paid': {
+        const payout = event.data.object as Stripe.Payout;
+        const level = event.type === 'payout.failed' ? console.error : console.log;
+        level(
+          `[webhook] Connect ${event.type} on account ${(event as unknown as { account?: string }).account ?? 'unknown'}: ${payout.id} (${payout.status}). Not matched to a specific payout_request -- review manually if this looks wrong.`
+        );
+        break;
+      }
 
       case 'account.application.deauthorized':
         const deauthAccount = event.data.object;
