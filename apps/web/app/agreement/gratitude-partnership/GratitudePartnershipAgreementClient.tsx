@@ -171,6 +171,16 @@ export function GratitudePartnershipAgreementClient() {
           </dl>
         </div>
 
+        <div className="overflow-hidden rounded-xl border border-[hsl(var(--border))]">
+          <Image
+            src="/images/events/gratitude-flyer.png"
+            alt={`${C.eventName} event flyer`}
+            width={1179}
+            height={1465}
+            className="h-auto w-full"
+          />
+        </div>
+
         <div
           className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--muted)/0.35)] p-4 text-sm leading-relaxed sm:p-5"
           aria-label="Agreement text"
