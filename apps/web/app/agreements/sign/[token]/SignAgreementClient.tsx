@@ -22,7 +22,7 @@ type LoadState =
   | { kind: 'invalid' }
   | { kind: 'rate_limited' }
   | { kind: 'ready'; data: ViewResponse }
-  | { kind: 'signed'; partnerName: string; signedAt: string; accountLast4: string };
+  | { kind: 'signed'; partnerName: string; signedAt: string; accountLast4: string | null };
 
 export function SignAgreementClient({ token }: { token: string }) {
   const [state, setState] = useState<LoadState>({ kind: 'loading' });
@@ -42,6 +42,9 @@ export function SignAgreementClient({ token }: { token: string }) {
   const [paymentAccountNumber, setPaymentAccountNumber] = useState('');
   const [paymentIban, setPaymentIban] = useState('');
   const [paymentSwiftBic, setPaymentSwiftBic] = useState('');
+
+  const [resubmitting, setResubmitting] = useState(false);
+  const [resubmitError, setResubmitError] = useState<string | null>(null);
 
   useEffect(() => {
     const w = Math.min(520, Math.max(260, window.innerWidth - 48));
@@ -68,7 +71,7 @@ export function SignAgreementClient({ token }: { token: string }) {
             kind: 'signed',
             partnerName: data.partnerName,
             signedAt: data.signedAt,
-            accountLast4: data.accountLast4 ?? '',
+            accountLast4: data.accountLast4 ?? null,
           });
         } else {
           setState({ kind: 'ready', data: data as ViewResponse });
@@ -138,7 +141,7 @@ export function SignAgreementClient({ token }: { token: string }) {
         kind: 'signed',
         partnerName: '',
         signedAt: new Date().toISOString(),
-        accountLast4: data.accountLast4 ?? '',
+        accountLast4: data.accountLast4 ?? null,
       });
     } catch {
       setSubmitError('Could not sign. Check your connection and try again.');
@@ -158,6 +161,35 @@ export function SignAgreementClient({ token }: { token: string }) {
     paymentIban,
     paymentSwiftBic,
   ]);
+
+  const handleResubmitPaymentDetails = useCallback(async () => {
+    if (!paymentDetailsValid || resubmitting) return;
+    setResubmitting(true);
+    setResubmitError(null);
+    try {
+      const res = await fetch(`/api/agreements/${token}/payment-details`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          paymentAccountName: paymentAccountName.trim(),
+          paymentSortCode: paymentSortCode.trim(),
+          paymentAccountNumber: paymentAccountNumber.trim(),
+          paymentIban: paymentIban.trim() || undefined,
+          paymentSwiftBic: paymentSwiftBic.trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setResubmitError(data.error || 'Could not save your payment details. Please try again.');
+        return;
+      }
+      setState((prev) => (prev.kind === 'signed' ? { ...prev, accountLast4: data.accountLast4 ?? null } : prev));
+    } catch {
+      setResubmitError('Could not save. Check your connection and try again.');
+    } finally {
+      setResubmitting(false);
+    }
+  }, [token, paymentDetailsValid, resubmitting, paymentAccountName, paymentSortCode, paymentAccountNumber, paymentIban, paymentSwiftBic]);
 
   if (state.kind === 'loading') {
     return (
@@ -187,23 +219,100 @@ export function SignAgreementClient({ token }: { token: string }) {
 
   if (state.kind === 'signed') {
     return (
-      <article className="motion-safe:animate-slide-up rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 text-center shadow-sm sm:p-8">
-        <h1 className="text-lg font-semibold">Signed</h1>
-        <p className="mt-2 text-sm text-[hsl(var(--muted-foreground))]">
-          This agreement was signed on {new Date(state.signedAt).toLocaleString('en-GB', { dateStyle: 'long', timeStyle: 'short' })}.
-        </p>
-        {state.accountLast4 ? (
-          <p className="mt-2 text-xs text-[hsl(var(--muted-foreground))]">
-            Commission will be paid to the account ending{' '}
-            <span className="font-medium text-[hsl(var(--foreground))]">{state.accountLast4}</span>.
+      <article className="motion-safe:animate-slide-up space-y-6 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 text-center shadow-sm sm:p-8">
+        <div>
+          <h1 className="text-lg font-semibold">Signed</h1>
+          <p className="mt-2 text-sm text-[hsl(var(--muted-foreground))]">
+            This agreement was signed on {new Date(state.signedAt).toLocaleString('en-GB', { dateStyle: 'long', timeStyle: 'short' })}.
           </p>
+          {state.accountLast4 ? (
+            <p className="mt-2 text-xs text-[hsl(var(--muted-foreground))]">
+              Commission will be paid to the account ending{' '}
+              <span className="font-medium text-[hsl(var(--foreground))]">{state.accountLast4}</span>.
+            </p>
+          ) : null}
+          <a
+            href={`/api/agreements/${token}/pdf`}
+            className="mt-6 inline-flex items-center justify-center rounded-xl bg-[hsl(var(--primary))] px-5 py-3 text-sm font-semibold text-[hsl(var(--primary-foreground))] transition hover:opacity-90"
+          >
+            Download PDF
+          </a>
+        </div>
+
+        {!state.accountLast4 ? (
+          <div className="space-y-4 rounded-xl border border-amber-500/50 bg-amber-500/10 p-4 text-left">
+            <p className="text-sm font-medium text-amber-700 dark:text-amber-200">
+              Your agreement is signed, but your payment details did not save. Please re-enter them below.
+            </p>
+
+            <label className="block text-sm">
+              <span className="mb-1 block text-[hsl(var(--muted-foreground))]">Account name</span>
+              <input
+                className="w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-3 py-2 text-sm text-[hsl(var(--foreground))]"
+                value={paymentAccountName}
+                onChange={(e) => setPaymentAccountName(e.target.value)}
+              />
+            </label>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block text-sm">
+                <span className="mb-1 block text-[hsl(var(--muted-foreground))]">Sort code (6 digits)</span>
+                <input
+                  inputMode="numeric"
+                  maxLength={8}
+                  className="w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-3 py-2 text-sm text-[hsl(var(--foreground))]"
+                  value={paymentSortCode}
+                  onChange={(e) => setPaymentSortCode(e.target.value.replace(/[^\d-]/g, '').slice(0, 8))}
+                  placeholder="12-34-56"
+                />
+              </label>
+              <label className="block text-sm">
+                <span className="mb-1 block text-[hsl(var(--muted-foreground))]">Account number (8 digits)</span>
+                <input
+                  inputMode="numeric"
+                  maxLength={8}
+                  className="w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-3 py-2 text-sm text-[hsl(var(--foreground))]"
+                  value={paymentAccountNumber}
+                  onChange={(e) => setPaymentAccountNumber(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                />
+              </label>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block text-sm">
+                <span className="mb-1 block text-[hsl(var(--muted-foreground))]">IBAN (optional)</span>
+                <input
+                  className="w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-3 py-2 text-sm text-[hsl(var(--foreground))]"
+                  value={paymentIban}
+                  onChange={(e) => setPaymentIban(e.target.value)}
+                />
+              </label>
+              <label className="block text-sm">
+                <span className="mb-1 block text-[hsl(var(--muted-foreground))]">SWIFT/BIC (optional)</span>
+                <input
+                  className="w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-3 py-2 text-sm text-[hsl(var(--foreground))]"
+                  value={paymentSwiftBic}
+                  onChange={(e) => setPaymentSwiftBic(e.target.value)}
+                />
+              </label>
+            </div>
+
+            {resubmitError ? (
+              <p className="rounded-lg border border-red-500/50 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-200" role="alert">
+                {resubmitError}
+              </p>
+            ) : null}
+
+            <button
+              type="button"
+              onClick={handleResubmitPaymentDetails}
+              disabled={!paymentDetailsValid || resubmitting}
+              className="w-full rounded-xl bg-[hsl(var(--primary))] px-4 py-3 text-sm font-semibold text-[hsl(var(--primary-foreground))] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {resubmitting ? 'Saving…' : 'Save payment details'}
+            </button>
+          </div>
         ) : null}
-        <a
-          href={`/api/agreements/${token}/pdf`}
-          className="mt-6 inline-flex items-center justify-center rounded-xl bg-[hsl(var(--primary))] px-5 py-3 text-sm font-semibold text-[hsl(var(--primary-foreground))] transition hover:opacity-90"
-        >
-          Download PDF
-        </a>
       </article>
     );
   }

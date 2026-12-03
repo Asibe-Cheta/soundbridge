@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   buildPaymentDetailsClientSafeResult,
   isValidIban,
@@ -8,10 +9,39 @@ import {
   isValidUkAccountNumber,
   isValidUkSortCode,
   lastFourDigits,
+  savePaymentDetails,
   validatePaymentDetailsPayload,
+  type PaymentDetailsPayload,
 } from '../agreements/agreement-payment-details';
 
 const RAW_ACCOUNT_NUMBER = '12345678';
+const RAW_IBAN = 'GB29NWBK60161331926819';
+
+function makePayment(overrides: Partial<PaymentDetailsPayload> = {}): PaymentDetailsPayload {
+  return {
+    accountName: 'Daniel Edmund',
+    sortCode: '123456',
+    accountNumber: RAW_ACCOUNT_NUMBER,
+    iban: null,
+    swiftBic: null,
+    ...overrides,
+  };
+}
+
+function makeFakeSupabase(upsertResult: { error: { message: string } | null }) {
+  const upsertCalls: Record<string, unknown>[] = [];
+  const supabase = {
+    from(_table: string) {
+      return {
+        upsert: async (row: Record<string, unknown>) => {
+          upsertCalls.push(row);
+          return upsertResult;
+        },
+      };
+    },
+  } as unknown as SupabaseClient;
+  return { supabase, upsertCalls };
+}
 
 function validBody(overrides: Record<string, unknown> = {}) {
   return {
@@ -157,4 +187,81 @@ test('PaymentDetailsPayload parsed from validatePaymentDetailsPayload carries th
   // payload that is allowed to reach the client is this.
   const clientSafe = buildPaymentDetailsClientSafeResult(result.data.accountNumber);
   assert.equal(JSON.stringify(clientSafe).includes(RAW_ACCOUNT_NUMBER), false);
+});
+
+// --- savePaymentDetails: unifies "encryption threw" and "insert failed"
+// into one failure shape, and that shape never carries the raw number ----
+
+/** Base64, not a readable wrapper -- so "does the stored value contain the raw digits as text" is a meaningful check, not a tautology. */
+function fakeEncrypt(plaintext: string): string {
+  return Buffer.from(plaintext, 'utf8').toString('base64');
+}
+
+test('savePaymentDetails: success -> saved true, correct last4, upsert called with encrypted fields', async () => {
+  const { supabase, upsertCalls } = makeFakeSupabase({ error: null });
+  const encryptCalls: string[] = [];
+  const encrypt = (plaintext: string) => {
+    encryptCalls.push(plaintext);
+    return fakeEncrypt(plaintext);
+  };
+
+  const result = await savePaymentDetails(supabase, 'agreement-1', makePayment({ iban: RAW_IBAN }), encrypt);
+
+  assert.deepEqual(result, { saved: true, accountLast4: '5678' });
+  assert.equal(upsertCalls.length, 1);
+  assert.deepEqual(encryptCalls, [RAW_ACCOUNT_NUMBER, RAW_IBAN]);
+  assert.equal(upsertCalls[0].account_number_encrypted, fakeEncrypt(RAW_ACCOUNT_NUMBER));
+  assert.equal(upsertCalls[0].iban_encrypted, fakeEncrypt(RAW_IBAN));
+  assert.equal(upsertCalls[0].account_last4, '5678');
+  // The raw account number/IBAN must never be written in cleartext.
+  assert.equal(JSON.stringify(upsertCalls[0]).includes(RAW_ACCOUNT_NUMBER), false);
+  assert.equal(JSON.stringify(upsertCalls[0]).includes(RAW_IBAN), false);
+});
+
+test('savePaymentDetails: no IBAN given -> iban_encrypted is null, not encrypted', async () => {
+  const { supabase, upsertCalls } = makeFakeSupabase({ error: null });
+  const result = await savePaymentDetails(supabase, 'agreement-1', makePayment(), fakeEncrypt);
+  assert.equal(result.saved, true);
+  assert.equal(upsertCalls[0].iban_encrypted, null);
+});
+
+test('savePaymentDetails: Postgres insert/upsert error -> saved false, no account number in errorForLog', async () => {
+  const { supabase } = makeFakeSupabase({ error: { message: 'duplicate key value violates unique constraint' } });
+  const result = await savePaymentDetails(supabase, 'agreement-1', makePayment(), fakeEncrypt);
+
+  assert.equal(result.saved, false);
+  if (result.saved) return;
+  assert.equal(result.accountLast4, null);
+  assert.equal(result.errorForLog.includes(RAW_ACCOUNT_NUMBER), false);
+});
+
+test('savePaymentDetails: encryption throws (e.g. missing TOTP_ENCRYPTION_KEY) -> treated exactly like an insert failure, never stores plaintext', async () => {
+  const { supabase, upsertCalls } = makeFakeSupabase({ error: null });
+  const throwingEncrypt = () => {
+    throw new Error('TOTP_ENCRYPTION_KEY environment variable is not set.');
+  };
+
+  const result = await savePaymentDetails(supabase, 'agreement-1', makePayment(), throwingEncrypt);
+
+  assert.equal(result.saved, false);
+  if (result.saved) return;
+  assert.equal(result.accountLast4, null);
+  assert.match(result.errorForLog, /TOTP_ENCRYPTION_KEY/);
+  assert.equal(result.errorForLog.includes(RAW_ACCOUNT_NUMBER), false);
+  // The upsert must never have been attempted with plaintext (or at all).
+  assert.equal(upsertCalls.length, 0);
+});
+
+test('savePaymentDetails: result is never JSON-serializable into something containing the raw account number, on any path', async () => {
+  const failingCases = [
+    makeFakeSupabase({ error: { message: 'some db error' } }).supabase,
+  ];
+  for (const supabase of failingCases) {
+    const result = await savePaymentDetails(supabase, 'agreement-1', makePayment(), fakeEncrypt);
+    assert.equal(JSON.stringify(result).includes(RAW_ACCOUNT_NUMBER), false);
+  }
+
+  const { supabase: okSupabase } = makeFakeSupabase({ error: null });
+  const okResult = await savePaymentDetails(okSupabase, 'agreement-1', makePayment(), fakeEncrypt);
+  assert.equal(JSON.stringify(okResult).includes(RAW_ACCOUNT_NUMBER), false);
 });

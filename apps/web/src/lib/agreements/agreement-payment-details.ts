@@ -1,3 +1,5 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+
 /**
  * Validation and client-safe shaping for the "payment details for
  * commission" section added to the partner agreement signing flow
@@ -99,4 +101,58 @@ export type PaymentDetailsClientSafeResult = {
 
 export function buildPaymentDetailsClientSafeResult(accountNumber: string): PaymentDetailsClientSafeResult {
   return { accountLast4: lastFourDigits(accountNumber) };
+}
+
+export type SavePaymentDetailsResult =
+  | { saved: true; accountLast4: string }
+  | { saved: false; accountLast4: null; errorForLog: string };
+
+/**
+ * Encrypts and upserts a payment-details row, and is the single place that
+ * decides what "failed to save" means -- used by both the sign route (right
+ * after sign_partner_agreement succeeds) and the resubmit route (for a
+ * signer coming back after that first attempt failed). Upsert, not insert,
+ * so calling this again for the same agreement_id (a resubmit, or a retry
+ * after a transient failure) corrects the row instead of erroring on the
+ * primary key.
+ *
+ * `encrypt` is injected (rather than importing encryptSecret directly) so
+ * this is unit-testable without a real TOTP_ENCRYPTION_KEY, and so a thrown
+ * encryption error (key missing/invalid) is caught here in exactly the same
+ * place as a Postgres insert error -- the caller never has to tell the two
+ * failure modes apart. Neither failure mode's message can contain the raw
+ * account number: encryptSecret's own errors are about the key, never the
+ * plaintext, and no column here is unique-constrained in a way that could
+ * echo a value back in a Postgres error.
+ */
+export async function savePaymentDetails(
+  supabase: SupabaseClient,
+  agreementId: string,
+  payment: PaymentDetailsPayload,
+  encrypt: (plaintext: string) => string,
+): Promise<SavePaymentDetailsResult> {
+  try {
+    const accountNumberEncrypted = encrypt(payment.accountNumber);
+    const ibanEncrypted = payment.iban ? encrypt(payment.iban) : null;
+    const accountLast4 = lastFourDigits(payment.accountNumber);
+
+    const { error } = await supabase.from('agreement_payment_details').upsert({
+      agreement_id: agreementId,
+      account_name: payment.accountName,
+      sort_code: payment.sortCode,
+      account_number_encrypted: accountNumberEncrypted,
+      account_last4: accountLast4,
+      iban_encrypted: ibanEncrypted,
+      swift_bic: payment.swiftBic,
+      updated_at: new Date().toISOString(),
+    });
+
+    if (error) {
+      return { saved: false, accountLast4: null, errorForLog: error.message };
+    }
+    return { saved: true, accountLast4 };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unknown error saving payment details';
+    return { saved: false, accountLast4: null, errorForLog: message };
+  }
 }

@@ -5,7 +5,7 @@ import { extractClientIp } from '@/src/lib/digital-card-auth';
 import { hashAgreementIp, checkAgreementRateLimit } from '@/src/lib/agreements/agreement-rate-limit';
 import { hashAgreementToken } from '@/src/lib/agreements/agreement-token';
 import { generateAgreementPdf } from '@/src/lib/agreements/agreement-pdf';
-import { lastFourDigits, validatePaymentDetailsPayload } from '@/src/lib/agreements/agreement-payment-details';
+import { savePaymentDetails, validatePaymentDetailsPayload } from '@/src/lib/agreements/agreement-payment-details';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -133,22 +133,16 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       return NextResponse.json({ error: 'Could not complete signing' }, { status: 500 });
     }
 
-    const accountLast4 = lastFourDigits(payment.accountNumber);
-
     // The signature itself is already recorded and the agreement is already
     // marked signed -- same philosophy as the PDF step below: a failure
-    // here must not undo that. Never log `payment` itself, only the error.
-    const { error: paymentDetailsError } = await service.from('agreement_payment_details').insert({
-      agreement_id: result.agreement_id,
-      account_name: payment.accountName,
-      sort_code: payment.sortCode,
-      account_number_encrypted: encryptSecret(payment.accountNumber),
-      account_last4: accountLast4,
-      iban_encrypted: payment.iban ? encryptSecret(payment.iban) : null,
-      swift_bic: payment.swiftBic,
-    });
-    if (paymentDetailsError) {
-      console.error('[agreements/sign] payment details insert failed (signature already recorded):', paymentDetailsError.message);
+    // here (including a missing/invalid TOTP_ENCRYPTION_KEY, which
+    // encryptSecret throws loudly on rather than ever storing plaintext)
+    // must not undo that, and must not be swallowed either -- the response
+    // below tells the signer plainly if this didn't save. Never log
+    // `payment` itself; savePaymentDetails's errorForLog is safe to log.
+    const paymentSaveResult = await savePaymentDetails(service, result.agreement_id, payment, encryptSecret);
+    if (!paymentSaveResult.saved) {
+      console.error('[agreements/sign] payment details save failed (signature already recorded):', paymentSaveResult.errorForLog);
     }
 
     const signedAt = new Date().toISOString();
@@ -178,7 +172,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       console.error('[agreements/sign] PDF generation failed (signature already recorded):', pdfErr);
     }
 
-    return NextResponse.json({ success: true, accountLast4 });
+    return NextResponse.json({
+      success: true,
+      paymentDetailsSaved: paymentSaveResult.saved,
+      accountLast4: paymentSaveResult.saved ? paymentSaveResult.accountLast4 : null,
+    });
   } catch (error) {
     console.error('[agreements/sign]', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

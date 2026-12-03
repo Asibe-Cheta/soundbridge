@@ -21,14 +21,17 @@ CREATE TABLE IF NOT EXISTS public.agreement_payment_details (
   account_last4            TEXT NOT NULL,
   iban_encrypted           TEXT,
   swift_bic                TEXT,
-  created_at               TIMESTAMPTZ NOT NULL DEFAULT now()
+  created_at               TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at               TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 ALTER TABLE public.agreement_payment_details ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.agreement_payment_details FROM PUBLIC;
 REVOKE ALL ON public.agreement_payment_details FROM anon;
 REVOKE ALL ON public.agreement_payment_details FROM authenticated;
-GRANT SELECT, INSERT ON public.agreement_payment_details TO service_role;
+-- UPDATE (not just INSERT) because a resubmit after a failed first save
+-- upserts onto the same agreement_id primary key.
+GRANT SELECT, INSERT, UPDATE ON public.agreement_payment_details TO service_role;
 
 COMMENT ON TABLE public.agreement_payment_details IS
-  'Bank details for paying commission, one row per agreement (PK on agreement_id). Service-role only, zero RLS policies. account_number_encrypted/iban_encrypted are ciphertext; only account_last4 is ever client-visible, and nothing here is ever emailed or put in the PDF.';
+  'Bank details for paying commission, one row per agreement (PK on agreement_id, upserted so a resubmit after a failed save corrects it). Service-role only, zero RLS policies. account_number_encrypted/iban_encrypted are ciphertext; only account_last4 is ever client-visible, and nothing here is ever emailed or put in the PDF.';
