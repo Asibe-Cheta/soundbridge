@@ -64,11 +64,22 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         .eq('status', 'sent');
     }
 
+    let accountLast4: string | null = null;
+    if (agreement.status === 'signed') {
+      const { data: paymentDetails } = await service
+        .from('agreement_payment_details')
+        .select('account_last4')
+        .eq('agreement_id', agreement.id)
+        .maybeSingle();
+      accountLast4 = paymentDetails?.account_last4 ?? null;
+    }
+
     return NextResponse.json({
       partnerName: agreement.partner_name,
       agreementText: agreement.agreement_text_snapshot,
       status: agreement.status === 'sent' ? 'viewed' : agreement.status,
       signedAt: agreement.signed_at,
+      accountLast4,
     });
   } catch (error) {
     console.error('[agreements/[token]]', error);

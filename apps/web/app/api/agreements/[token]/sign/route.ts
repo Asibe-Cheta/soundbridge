@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServiceClient } from '@/src/lib/supabase';
+import { encryptSecret } from '@/src/lib/encryption';
 import { extractClientIp } from '@/src/lib/digital-card-auth';
 import { hashAgreementIp, checkAgreementRateLimit } from '@/src/lib/agreements/agreement-rate-limit';
 import { hashAgreementToken } from '@/src/lib/agreements/agreement-token';
 import { generateAgreementPdf } from '@/src/lib/agreements/agreement-pdf';
+import { lastFourDigits, validatePaymentDetailsPayload } from '@/src/lib/agreements/agreement-payment-details';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -61,6 +63,16 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (signatureBuffer.length === 0 || signatureBuffer.length > MAX_SIGNATURE_BYTES) {
       return NextResponse.json({ error: 'Invalid signature image.' }, { status: 400 });
     }
+
+    // Payment details are required to complete signing -- validated before
+    // the sign RPC runs, so an invalid/missing submission never signs
+    // anything. The raw values live only in `payment` until they're
+    // encrypted and inserted below; nothing past this point logs them.
+    const paymentValidation = validatePaymentDetailsPayload(body);
+    if (!paymentValidation.ok) {
+      return NextResponse.json({ error: paymentValidation.error }, { status: 400 });
+    }
+    const payment = paymentValidation.data;
 
     const tokenHash = hashAgreementToken(token);
 
@@ -121,6 +133,24 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       return NextResponse.json({ error: 'Could not complete signing' }, { status: 500 });
     }
 
+    const accountLast4 = lastFourDigits(payment.accountNumber);
+
+    // The signature itself is already recorded and the agreement is already
+    // marked signed -- same philosophy as the PDF step below: a failure
+    // here must not undo that. Never log `payment` itself, only the error.
+    const { error: paymentDetailsError } = await service.from('agreement_payment_details').insert({
+      agreement_id: result.agreement_id,
+      account_name: payment.accountName,
+      sort_code: payment.sortCode,
+      account_number_encrypted: encryptSecret(payment.accountNumber),
+      account_last4: accountLast4,
+      iban_encrypted: payment.iban ? encryptSecret(payment.iban) : null,
+      swift_bic: payment.swiftBic,
+    });
+    if (paymentDetailsError) {
+      console.error('[agreements/sign] payment details insert failed (signature already recorded):', paymentDetailsError.message);
+    }
+
     const signedAt = new Date().toISOString();
     try {
       const pdfBuffer = await generateAgreementPdf({
@@ -148,7 +178,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       console.error('[agreements/sign] PDF generation failed (signature already recorded):', pdfErr);
     }
 
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true, accountLast4 });
   } catch (error) {
     console.error('[agreements/sign]', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

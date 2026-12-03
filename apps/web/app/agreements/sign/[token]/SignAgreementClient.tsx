@@ -2,6 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import SignatureCanvas from 'react-signature-canvas';
+import {
+  isValidIban,
+  isValidPaymentAccountName,
+  isValidSwiftBic,
+  isValidUkAccountNumber,
+  isValidUkSortCode,
+} from '@/src/lib/agreements/agreement-payment-details';
 
 type ViewResponse = {
   partnerName: string;
@@ -15,7 +22,7 @@ type LoadState =
   | { kind: 'invalid' }
   | { kind: 'rate_limited' }
   | { kind: 'ready'; data: ViewResponse }
-  | { kind: 'signed'; partnerName: string; signedAt: string };
+  | { kind: 'signed'; partnerName: string; signedAt: string; accountLast4: string };
 
 export function SignAgreementClient({ token }: { token: string }) {
   const [state, setState] = useState<LoadState>({ kind: 'loading' });
@@ -29,6 +36,12 @@ export function SignAgreementClient({ token }: { token: string }) {
   const [hasSignature, setHasSignature] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const [paymentAccountName, setPaymentAccountName] = useState('');
+  const [paymentSortCode, setPaymentSortCode] = useState('');
+  const [paymentAccountNumber, setPaymentAccountNumber] = useState('');
+  const [paymentIban, setPaymentIban] = useState('');
+  const [paymentSwiftBic, setPaymentSwiftBic] = useState('');
 
   useEffect(() => {
     const w = Math.min(520, Math.max(260, window.innerWidth - 48));
@@ -51,7 +64,12 @@ export function SignAgreementClient({ token }: { token: string }) {
         }
         if (cancelled) return;
         if (data.status === 'signed' && data.signedAt) {
-          setState({ kind: 'signed', partnerName: data.partnerName, signedAt: data.signedAt });
+          setState({
+            kind: 'signed',
+            partnerName: data.partnerName,
+            signedAt: data.signedAt,
+            accountLast4: data.accountLast4 ?? '',
+          });
         } else {
           setState({ kind: 'ready', data: data as ViewResponse });
         }
@@ -69,12 +87,20 @@ export function SignAgreementClient({ token }: { token: string }) {
     setHasSignature(false);
   }, []);
 
+  const paymentDetailsValid =
+    isValidPaymentAccountName(paymentAccountName) &&
+    isValidUkSortCode(paymentSortCode) &&
+    isValidUkAccountNumber(paymentAccountNumber) &&
+    (paymentIban.trim().length === 0 || isValidIban(paymentIban)) &&
+    (paymentSwiftBic.trim().length === 0 || isValidSwiftBic(paymentSwiftBic));
+
   const canSign =
     signerName.trim().length > 0 &&
     signerRole.trim().length > 0 &&
     signerEntity.trim().length > 0 &&
     agreed &&
     hasSignature &&
+    paymentDetailsValid &&
     !submitting;
 
   const handleSign = useCallback(async () => {
@@ -92,6 +118,11 @@ export function SignAgreementClient({ token }: { token: string }) {
           signerEntity: signerEntity.trim(),
           agreed,
           signatureImage,
+          paymentAccountName: paymentAccountName.trim(),
+          paymentSortCode: paymentSortCode.trim(),
+          paymentAccountNumber: paymentAccountNumber.trim(),
+          paymentIban: paymentIban.trim() || undefined,
+          paymentSwiftBic: paymentSwiftBic.trim() || undefined,
         }),
       });
       const data = await res.json();
@@ -103,13 +134,30 @@ export function SignAgreementClient({ token }: { token: string }) {
         setSubmitError(data.error || 'Could not sign. Please try again.');
         return;
       }
-      setState({ kind: 'signed', partnerName: '', signedAt: new Date().toISOString() });
+      setState({
+        kind: 'signed',
+        partnerName: '',
+        signedAt: new Date().toISOString(),
+        accountLast4: data.accountLast4 ?? '',
+      });
     } catch {
       setSubmitError('Could not sign. Check your connection and try again.');
     } finally {
       setSubmitting(false);
     }
-  }, [canSign, token, signerName, signerRole, signerEntity, agreed]);
+  }, [
+    canSign,
+    token,
+    signerName,
+    signerRole,
+    signerEntity,
+    agreed,
+    paymentAccountName,
+    paymentSortCode,
+    paymentAccountNumber,
+    paymentIban,
+    paymentSwiftBic,
+  ]);
 
   if (state.kind === 'loading') {
     return (
@@ -144,6 +192,12 @@ export function SignAgreementClient({ token }: { token: string }) {
         <p className="mt-2 text-sm text-[hsl(var(--muted-foreground))]">
           This agreement was signed on {new Date(state.signedAt).toLocaleString('en-GB', { dateStyle: 'long', timeStyle: 'short' })}.
         </p>
+        {state.accountLast4 ? (
+          <p className="mt-2 text-xs text-[hsl(var(--muted-foreground))]">
+            Commission will be paid to the account ending{' '}
+            <span className="font-medium text-[hsl(var(--foreground))]">{state.accountLast4}</span>.
+          </p>
+        ) : null}
         <a
           href={`/api/agreements/${token}/pdf`}
           className="mt-6 inline-flex items-center justify-center rounded-xl bg-[hsl(var(--primary))] px-5 py-3 text-sm font-semibold text-[hsl(var(--primary-foreground))] transition hover:opacity-90"
@@ -207,6 +261,71 @@ export function SignAgreementClient({ token }: { token: string }) {
           </label>
         </div>
 
+        <div className="space-y-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--muted)/0.35)] p-4">
+          <div>
+            <p className="text-sm font-medium">Payment details for commission</p>
+            <p className="mt-1 text-xs text-[hsl(var(--muted-foreground))]">
+              Held securely, used only to pay commission under this agreement. Only the last 4
+              digits of your account number are shown again after you sign.
+            </p>
+          </div>
+
+          <label className="block text-sm">
+            <span className="mb-1 block text-[hsl(var(--muted-foreground))]">Account name</span>
+            <input
+              className="w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-3 py-2 text-sm text-[hsl(var(--foreground))]"
+              value={paymentAccountName}
+              onChange={(e) => setPaymentAccountName(e.target.value)}
+            />
+          </label>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block text-sm">
+              <span className="mb-1 block text-[hsl(var(--muted-foreground))]">Sort code (6 digits)</span>
+              <input
+                inputMode="numeric"
+                maxLength={8}
+                className="w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-3 py-2 text-sm text-[hsl(var(--foreground))]"
+                value={paymentSortCode}
+                onChange={(e) => setPaymentSortCode(e.target.value.replace(/[^\d-]/g, '').slice(0, 8))}
+                placeholder="12-34-56"
+              />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-[hsl(var(--muted-foreground))]">Account number (8 digits)</span>
+              <input
+                inputMode="numeric"
+                maxLength={8}
+                className="w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-3 py-2 text-sm text-[hsl(var(--foreground))]"
+                value={paymentAccountNumber}
+                onChange={(e) => setPaymentAccountNumber(e.target.value.replace(/\D/g, '').slice(0, 8))}
+              />
+            </label>
+          </div>
+
+          <p className="text-xs text-[hsl(var(--muted-foreground))]">
+            Outside the UK? Add an IBAN and/or SWIFT/BIC instead.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block text-sm">
+              <span className="mb-1 block text-[hsl(var(--muted-foreground))]">IBAN (optional)</span>
+              <input
+                className="w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-3 py-2 text-sm text-[hsl(var(--foreground))]"
+                value={paymentIban}
+                onChange={(e) => setPaymentIban(e.target.value)}
+              />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-[hsl(var(--muted-foreground))]">SWIFT/BIC (optional)</span>
+              <input
+                className="w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-3 py-2 text-sm text-[hsl(var(--foreground))]"
+                value={paymentSwiftBic}
+                onChange={(e) => setPaymentSwiftBic(e.target.value)}
+              />
+            </label>
+          </div>
+        </div>
+
         <label className="flex items-start gap-2 text-sm">
           <input
             type="checkbox"
@@ -238,7 +357,9 @@ export function SignAgreementClient({ token }: { token: string }) {
 
         <p className="rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--muted)/0.35)] p-3 text-xs text-[hsl(var(--muted-foreground))]">
           By signing, we record your name, role, company/trading name, signature image, the date and time, your IP
-          address, and your browser details, to verify and keep evidence of this agreement.
+          address, and your browser details, to verify and keep evidence of this agreement. Your bank details are
+          stored securely and used only to pay commission -- they are never included in the emailed or PDF copy of
+          this agreement.
         </p>
 
         {submitError ? (

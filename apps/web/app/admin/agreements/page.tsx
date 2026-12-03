@@ -52,7 +52,7 @@ export default function AdminAgreementsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [partnerName, setPartnerName] = useState('Talk 2 Dan');
+  const [partnerName, setPartnerName] = useState('Talk 2 Dan C.I.C.');
   const [templateKey, setTemplateKey] = useState('talk2dan');
   const [expiresInDays, setExpiresInDays] = useState(14);
   const [creating, setCreating] = useState(false);
