@@ -14,6 +14,7 @@ import { PLATFORM_FEE_DECIMAL, PLATFORM_FEE_PERCENT, getMinimumTipAmount } from 
 import { isTippableCreator } from '@/src/lib/tippable-creator';
 import { createServiceClient } from '@/src/lib/supabase';
 import { handleGiftBundleTip } from '@/src/lib/gift-bundle-tip';
+import { resolveTipDestinationStripeAccountId } from '@/src/lib/payouts/payout-readiness';
 
 // Currencies Stripe can charge in directly. Others (e.g. NGN, KES, GHS) fall back to USD; local payout at withdrawal.
 const STRIPE_SUPPORTED_CURRENCIES = new Set([
@@ -340,11 +341,21 @@ export async function POST(request: NextRequest) {
     const amountMinor = stripeAmountInMinorUnits(tipAmount, tipCurrencyLower);
     const { data: creatorBank } = await supabase
       .from('creator_bank_accounts')
-      .select('stripe_account_id')
+      .select('stripe_account_id, is_verified, stripe_requirements_due')
       .eq('user_id', creatorId)
       .not('stripe_account_id', 'is', null)
       .maybeSingle();
-    const stripeAccountId = (creatorBank as { stripe_account_id?: string } | null)?.stripe_account_id;
+    // Only take the destination-charge branch when Stripe Connect is actually
+    // ready to receive funds (verified, nothing outstanding). Otherwise fall
+    // back to the platform-charge branch below, which pays the platform and
+    // credits the creator's wallet instead -- a connected-but-unverified
+    // account can't receive a direct transfer, and crediting the wallet is
+    // the only way the creator still gets paid for this tip.
+    const stripeAccountId = resolveTipDestinationStripeAccountId(creatorBank as {
+      is_verified?: boolean | null;
+      stripe_account_id?: string | null;
+      stripe_requirements_due?: string[] | null;
+    } | null);
 
     const platformFeeMinor = Math.round(amountMinor * stripeFeeRate);
     const creatorPayoutMinor = amountMinor - platformFeeMinor;
@@ -516,9 +527,11 @@ export async function POST(request: NextRequest) {
     }, { headers: corsHeaders });
     
   } catch (error) {
+    // Log the real error server-side, but never echo it to the client --
+    // Stripe error messages can include account IDs, card-decline detail,
+    // or other internal detail that shouldn't reach the fan's browser.
     console.error('Error in create-tip:', error);
-    const message = error instanceof Error ? error.message : 'Unknown error';
-    return NextResponse.json({ error: 'Internal server error', details: message }, { status: 500, headers: corsHeaders });
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500, headers: corsHeaders });
   }
 }
 

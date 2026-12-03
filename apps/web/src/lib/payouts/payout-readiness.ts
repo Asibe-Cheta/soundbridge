@@ -38,3 +38,17 @@ export function computePayoutNotReadyReason(
   }
   return null;
 }
+
+/**
+ * Used when creating a tip's PaymentIntent: only take the Stripe Connect
+ * destination-charge branch (pay the creator directly) when the account is
+ * actually ready. A connected-but-unverified account can't receive a direct
+ * transfer, so callers must fall back to a platform charge + wallet credit
+ * instead of silently losing the creator's share.
+ */
+export function resolveTipDestinationStripeAccountId(chosenBank: ChosenBankForReadiness): string | undefined {
+  if (computePayoutNotReadyReason('Stripe Connect', chosenBank)) {
+    return undefined;
+  }
+  return chosenBank?.stripe_account_id ?? undefined;
+}
