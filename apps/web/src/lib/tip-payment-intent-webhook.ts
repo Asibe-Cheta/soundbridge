@@ -15,6 +15,20 @@ export function isTipPaymentIntent(pi: Stripe.PaymentIntent): boolean {
   return pi.metadata?.charge_type === 'tip';
 }
 
+/**
+ * True when this PaymentIntent was a Stripe destination charge
+ * (transfer_data.destination set at creation in create-tip/tip-room-tip/
+ * fan-landing-tip) -- the creator's share already landed directly in their
+ * own connected Stripe balance, so the wallet must NOT also be credited for
+ * it (same principle confirm-ticket-purchase already applies for tickets,
+ * just checked via the PaymentIntent's own field here instead of a
+ * currency-specific proxy, since tips aren't scoped to one exception
+ * currency the way GHS tickets are).
+ */
+export function isDestinationChargeTip(pi: Stripe.PaymentIntent): boolean {
+  return Boolean(pi.transfer_data?.destination);
+}
+
 export type FinalizeTipResult = { ok: true } | { ok: false; reason: string };
 
 type TipperProfileRow = {
@@ -282,13 +296,14 @@ async function finalizeFanLandingGuestTipFromPaymentIntent(
     return { ok: false, reason: 'no_fan_landing_row' };
   }
 
-  if (await tipWalletAlreadyCredited(supabase, paymentIntentId)) {
-    await supabase
-      .from('fan_landing_tips')
-      .update({ status: 'completed', completed_at: new Date().toISOString() })
-      .eq('stripe_payment_intent_id', paymentIntentId)
-      .eq('status', 'pending');
-    console.log('[finalizeFanLanding] Wallet already credited (idempotent):', paymentIntentId);
+  // Gate on the row's own completion flag, not on a wallet credit existing --
+  // a destination-charged tip (see below) never gets a wallet credit at all,
+  // so tipWalletAlreadyCredited would never be true for it and this branch
+  // would never fire on retry, re-running push/DM side effects on every
+  // Stripe webhook redelivery. fan_landing_tips.status is set exactly once,
+  // below, regardless of charge type, so it's the reliable idempotency gate.
+  if (fanRow.status === 'completed') {
+    console.log('[finalizeFanLanding] Already completed (idempotent):', paymentIntentId);
     if (meta.tip_source === 'tip_room') {
       const amountMajor =
         Number(fanRow?.amount) ||
@@ -373,33 +388,45 @@ async function finalizeFanLandingGuestTipFromPaymentIntent(
 
   const tipMessage = String(fanRow.message || meta.tipMessage || '');
 
-  try {
-    const { error: walletError } = await supabase.rpc('add_wallet_transaction', {
-      user_uuid: creatorId,
-      transaction_type: 'tip_received',
-      amount: creatorEarnings,
-      description: `Tip received (fan page)${tipMessage ? `: ${tipMessage}` : ''}`,
-      reference_id: paymentIntentId,
-      metadata: {
-        tipper_id: 'fan_landing_guest',
-        fan_landing_guest: true,
-        guest_email: guestEmail,
-        original_amount: amount,
-        creator_earnings: creatorEarnings,
-        platform_fee: platformFee,
-        tip_message: tipMessage,
-        tip_source: 'fan_landing_page',
-      },
-      p_currency: currency,
-      p_stripe_payment_intent_id: paymentIntentId,
-    });
-    if (walletError) {
-      console.error('[finalizeFanLanding] add_wallet_transaction:', walletError);
+  // Destination charge: the creator's share already landed directly in
+  // their own connected Stripe balance at charge time (transfer_data on the
+  // PaymentIntent) -- crediting the wallet too would let the same money be
+  // paid out a second time via the payout_request flow. Platform-revenue
+  // recording above still happens either way; only the wallet credit is
+  // conditional. Same principle confirm-ticket-purchase and the booking
+  // route already apply, via the PaymentIntent's own field instead of a
+  // currency-specific proxy.
+  if (!isDestinationChargeTip(paymentIntent)) {
+    try {
+      const { error: walletError } = await supabase.rpc('add_wallet_transaction', {
+        user_uuid: creatorId,
+        transaction_type: 'tip_received',
+        amount: creatorEarnings,
+        description: `Tip received (fan page)${tipMessage ? `: ${tipMessage}` : ''}`,
+        reference_id: paymentIntentId,
+        metadata: {
+          tipper_id: 'fan_landing_guest',
+          fan_landing_guest: true,
+          guest_email: guestEmail,
+          original_amount: amount,
+          creator_earnings: creatorEarnings,
+          platform_fee: platformFee,
+          tip_message: tipMessage,
+          tip_source: 'fan_landing_page',
+        },
+        p_currency: currency,
+        p_stripe_payment_intent_id: paymentIntentId,
+      });
+      if (walletError) {
+        console.error('[finalizeFanLanding] add_wallet_transaction:', walletError);
+        return { ok: false, reason: 'wallet_failed' };
+      }
+    } catch (e) {
+      console.error('[finalizeFanLanding] wallet:', e);
       return { ok: false, reason: 'wallet_failed' };
     }
-  } catch (e) {
-    console.error('[finalizeFanLanding] wallet:', e);
-    return { ok: false, reason: 'wallet_failed' };
+  } else {
+    console.log('[finalizeFanLanding] Skipping wallet credit: destination charge already paid the creator directly, PI', paymentIntentId);
   }
 
   try {
@@ -602,6 +629,13 @@ async function finalizeTipFromSucceededPaymentIntentInner(
   console.log('[finalizeTip] Finalizing (atomic) for PI', paymentIntentId);
   const paymentMethodType = stripe ? await getPaymentIntentPaymentMethodType(stripe, paymentIntent) : null;
 
+  // Destination charge: the creator's 85% already landed directly in their
+  // own connected Stripe balance at charge time -- finalize_tip_transaction
+  // still marks the tip completed and records platform_revenue, but must
+  // not also credit the wallet, or the same money becomes payable twice via
+  // the payout_request flow.
+  const skipWalletCredit = isDestinationChargeTip(paymentIntent);
+
   const { data: txResult, error: txError } = await supabase.rpc('finalize_tip_transaction', {
     p_payment_intent_id: paymentIntentId,
     p_creator_id: creatorId,
@@ -613,6 +647,7 @@ async function finalizeTipFromSucceededPaymentIntentInner(
     p_platform_fee_percent: feePct,
     p_payment_method_type: paymentMethodType,
     p_tip_message: isAnonymous ? null : tipMessage,
+    p_skip_wallet_credit: skipWalletCredit,
   });
 
   if (txError) {
