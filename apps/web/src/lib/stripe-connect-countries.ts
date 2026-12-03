@@ -32,3 +32,124 @@ export function isTransferableConnectCountry(countryCode: string | null | undefi
   if (!countryCode) return false;
   return TRANSFERABLE_CONNECT_COUNTRY_SET.has(countryCode.toUpperCase());
 }
+
+/**
+ * Currency Stripe assigns a new Express account by default for that
+ * country. Covers every country in TRANSFERABLE_CONNECT_COUNTRIES.
+ */
+export const CURRENCY_BY_COUNTRY: Record<string, string> = {
+  US: 'USD',
+  GB: 'GBP',
+  CA: 'CAD',
+  CH: 'CHF',
+  LI: 'CHF',
+  IS: 'ISK',
+  NO: 'NOK',
+  SE: 'SEK',
+  DK: 'DKK',
+  PL: 'PLN',
+  CZ: 'CZK',
+  HU: 'HUF',
+  RO: 'RON',
+  BG: 'BGN',
+  // Eurozone (includes Croatia, which adopted EUR in 2023)
+  AT: 'EUR', BE: 'EUR', HR: 'EUR', CY: 'EUR', EE: 'EUR', FI: 'EUR',
+  FR: 'EUR', DE: 'EUR', GR: 'EUR', IE: 'EUR', IT: 'EUR', LV: 'EUR',
+  LT: 'EUR', LU: 'EUR', MT: 'EUR', NL: 'EUR', PT: 'EUR', SK: 'EUR',
+  SI: 'EUR', ES: 'EUR',
+};
+
+export function getCurrencyForCountry(countryCode: string): string {
+  return CURRENCY_BY_COUNTRY[countryCode.toUpperCase()] || 'USD';
+}
+
+/**
+ * Reverse of CURRENCY_BY_COUNTRY, built automatically so it can't drift out
+ * of sync, and keeping only currencies that map back to exactly ONE country.
+ * EUR (19 countries) and CHF (CH + LI) are deliberately excluded here --
+ * guessing a specific country from either would be a coin flip, so those
+ * cases fall through to profiles.country_code instead of a wrong guess.
+ */
+const CURRENCY_TO_UNAMBIGUOUS_COUNTRY: Record<string, string> = (() => {
+  const counts: Record<string, number> = {};
+  for (const currency of Object.values(CURRENCY_BY_COUNTRY)) {
+    counts[currency] = (counts[currency] || 0) + 1;
+  }
+  const map: Record<string, string> = {};
+  for (const [country, currency] of Object.entries(CURRENCY_BY_COUNTRY)) {
+    if (counts[currency] === 1) {
+      map[currency] = country;
+    }
+  }
+  return map;
+})();
+
+/**
+ * The country a creator's own bank account implies, derived from
+ * creator_bank_accounts.currency (there is no dedicated country column on
+ * that table). Only returns a country when the currency maps to exactly one
+ * transferable country -- never a guess among several.
+ */
+export function deriveCountryFromBankCurrency(currency: string | null | undefined): string | null {
+  if (!currency) return null;
+  return CURRENCY_TO_UNAMBIGUOUS_COUNTRY[currency.toUpperCase()] || null;
+}
+
+export type StripeConnectCountryResolution =
+  | { ok: true; country: TransferableConnectCountry; derivedFromBank: boolean }
+  | {
+      ok: false;
+      status: 400;
+      code: 'COUNTRY_NOT_SET' | 'COUNTRY_NOT_SUPPORTED';
+      error: string;
+      details?: string;
+    };
+
+/**
+ * Decides which country to create/verify a creator's Stripe Connect account
+ * in. Pure (no DB/Stripe calls) so the full decision matrix is unit
+ * testable -- the caller fetches profileCountryRaw (profiles.country_code,
+ * uppercased) and bankCurrency (creator_bank_accounts.currency for this
+ * user, if any row exists) and passes them in.
+ *
+ * Priority: the bank account's own currency (when unambiguous) wins over
+ * profiles.country_code -- a creator can add a GBP (Monzo) bank account
+ * while their profile's country is stale/unset/wrong from signup, and the
+ * bank's own currency is the more reliable signal for what Stripe account
+ * to actually create. profiles.country_code is used only as a fallback,
+ * for when the bank currency can't disambiguate (EUR, CHF) or there's no
+ * bank account on file yet.
+ */
+export function resolveStripeConnectCountry(params: {
+  profileCountryRaw: string | null;
+  bankCurrency: string | null | undefined;
+}): StripeConnectCountryResolution {
+  const bankDerivedCountry = deriveCountryFromBankCurrency(params.bankCurrency);
+
+  if (bankDerivedCountry) {
+    // Guaranteed transferable already -- CURRENCY_TO_UNAMBIGUOUS_COUNTRY is
+    // built only from CURRENCY_BY_COUNTRY, which only lists allowlisted countries.
+    return { ok: true, country: bankDerivedCountry as TransferableConnectCountry, derivedFromBank: true };
+  }
+
+  if (params.profileCountryRaw && isTransferableConnectCountry(params.profileCountryRaw)) {
+    return { ok: true, country: params.profileCountryRaw as TransferableConnectCountry, derivedFromBank: false };
+  }
+
+  if (!params.profileCountryRaw) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'COUNTRY_NOT_SET',
+      error: 'Your profile has no country set. Please set your country in your profile before connecting a payout account.',
+    };
+  }
+
+  return {
+    ok: false,
+    status: 400,
+    code: 'COUNTRY_NOT_SUPPORTED',
+    error: `Payouts to ${params.profileCountryRaw} are not available yet.`,
+    details: 'SoundBridge can currently only pay creators in the US, UK, EEA, Canada, or Switzerland via Stripe. We will let you know when your country is supported.',
+  };
+}

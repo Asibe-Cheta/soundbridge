@@ -1,37 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { stripe } from '@/src/lib/stripe';
 import { getSupabaseRouteClient } from '@/src/lib/api-auth';
-import { isTransferableConnectCountry } from '@/src/lib/stripe-connect-countries';
-
-/**
- * Currency Stripe assigns a new Express account by default for that
- * country. Covers every country in TRANSFERABLE_CONNECT_COUNTRIES.
- */
-const CURRENCY_BY_COUNTRY: Record<string, string> = {
-  US: 'USD',
-  GB: 'GBP',
-  CA: 'CAD',
-  CH: 'CHF',
-  LI: 'CHF',
-  IS: 'ISK',
-  NO: 'NOK',
-  SE: 'SEK',
-  DK: 'DKK',
-  PL: 'PLN',
-  CZ: 'CZK',
-  HU: 'HUF',
-  RO: 'RON',
-  BG: 'BGN',
-  // Eurozone (includes Croatia, which adopted EUR in 2023)
-  AT: 'EUR', BE: 'EUR', HR: 'EUR', CY: 'EUR', EE: 'EUR', FI: 'EUR',
-  FR: 'EUR', DE: 'EUR', GR: 'EUR', IE: 'EUR', IT: 'EUR', LV: 'EUR',
-  LT: 'EUR', LU: 'EUR', MT: 'EUR', NL: 'EUR', PT: 'EUR', SK: 'EUR',
-  SI: 'EUR', ES: 'EUR',
-};
-
-function getCurrencyForCountry(countryCode: string): string {
-  return CURRENCY_BY_COUNTRY[countryCode.toUpperCase()] || 'USD';
-}
+import { createServiceClient } from '@/src/lib/supabase';
+import { getCurrencyForCountry, resolveStripeConnectCountry } from '@/src/lib/stripe-connect-countries';
 
 export async function POST(request: NextRequest) {
   const corsHeaders = {
@@ -46,45 +17,74 @@ export async function POST(request: NextRequest) {
     if (authError || !user) {
       console.error('Authentication failed:', authError);
       return NextResponse.json(
-        { error: 'Authentication required' },
+        { error: 'Authentication required', code: 'AUTH_REQUIRED' },
         { status: 401, headers: corsHeaders }
       );
     }
 
     if (!stripe) {
       return NextResponse.json(
-        { error: 'Stripe not configured' },
-        { status: 500 }
+        { error: 'Stripe not configured', code: 'STRIPE_NOT_CONFIGURED' },
+        { status: 500, headers: corsHeaders }
       );
     }
 
-    // Country comes from the creator's own profile, never the request body --
-    // a client-supplied country let anyone claim any country regardless of
-    // where they actually are, including ones this platform can never
-    // transfer money to.
-    const { data: profile, error: profileError } = await supabase
-      .from('profiles')
-      .select('country_code')
-      .eq('id', user.id)
-      .single();
+    // Country never comes from the request body -- a client-supplied country
+    // let anyone claim any country regardless of where they actually are,
+    // including ones this platform can never transfer money to. It comes
+    // from (in priority order, see resolveStripeConnectCountry): the
+    // currency of the bank account the creator is actually onboarding, then
+    // falls back to profiles.country_code. A tester can add a GBP (Monzo)
+    // bank account while their profile's country is stale/unset/wrong (e.g.
+    // still 'NG' from signup); the bank's own currency is the more reliable
+    // signal for what Stripe account to create, so it takes priority.
+    const [{ data: profile, error: profileError }, { data: existingAccount }] = await Promise.all([
+      supabase.from('profiles').select('country_code').eq('id', user.id).single(),
+      supabase.from('creator_bank_accounts').select('*').eq('user_id', user.id).single(),
+    ]);
 
-    if (profileError || !profile?.country_code) {
+    if (profileError && !existingAccount) {
+      // Only fatal if we also have no bank row to fall back on for country
+      // derivation -- profileError alone (e.g. no profile row at all yet)
+      // shouldn't block a creator who already has a bank account on file.
       return NextResponse.json(
-        { error: 'Your profile has no country set. Please set your country in your profile before connecting a payout account.' },
+        { error: 'Your profile has no country set. Please set your country in your profile before connecting a payout account.', code: 'COUNTRY_NOT_SET' },
         { status: 400, headers: corsHeaders }
       );
     }
 
-    const country = String(profile.country_code).toUpperCase();
+    const profileCountryRaw = profile?.country_code ? String(profile.country_code).toUpperCase() : null;
+    const resolution = resolveStripeConnectCountry({
+      profileCountryRaw,
+      bankCurrency: (existingAccount as { currency?: string } | null)?.currency,
+    });
 
-    if (!isTransferableConnectCountry(country)) {
+    if (!resolution.ok) {
       return NextResponse.json(
-        {
-          error: `Payouts to ${country} are not available yet.`,
-          details: 'SoundBridge can currently only pay creators in the US, UK, EEA, Canada, or Switzerland via Stripe. We will let you know when your country is supported.',
-        },
-        { status: 400, headers: corsHeaders }
+        { error: resolution.error, details: resolution.details, code: resolution.code },
+        { status: resolution.status, headers: corsHeaders }
       );
+    }
+
+    const country = resolution.country;
+
+    // Keep profiles.country_code in sync going forward, but only when it was
+    // genuinely unset -- never overwrite an existing value, even one that
+    // disagrees with the bank-derived country (that disagreement might be
+    // real, e.g. someone banking in a different country than they live in,
+    // and overwriting it silently would be a surprising side effect of
+    // clicking a verification button). Service role: country_code isn't
+    // necessarily writable by the user's own session client, and this is a
+    // server-derived fact, not user input.
+    if (resolution.derivedFromBank && !profileCountryRaw) {
+      const { error: backfillError } = await createServiceClient()
+        .from('profiles')
+        .update({ country_code: country })
+        .eq('id', user.id)
+        .is('country_code', null);
+      if (backfillError) {
+        console.error('Failed to backfill profiles.country_code from bank currency (non-fatal):', backfillError);
+      }
     }
 
     // Create Stripe Connect account
@@ -116,12 +116,8 @@ export async function POST(request: NextRequest) {
 
     const currency = getCurrencyForCountry(country);
 
-    const { data: existingAccount } = await supabase
-      .from('creator_bank_accounts')
-      .select('*')
-      .eq('user_id', user.id)
-      .single();
-
+    // existingAccount was already fetched above (needed earlier for country
+    // derivation) -- reused here rather than queried a second time.
     let updateError;
 
     if (existingAccount) {
@@ -160,14 +156,14 @@ export async function POST(request: NextRequest) {
 
       if (updateError.message?.includes('relation "creator_bank_accounts" does not exist')) {
         return NextResponse.json(
-          { error: 'Database tables not set up. Please run the database setup script first.' },
-          { status: 500 }
+          { error: 'Database tables not set up. Please run the database setup script first.', code: 'DB_NOT_SET_UP' },
+          { status: 500, headers: corsHeaders }
         );
       }
 
       return NextResponse.json(
-        { error: 'Failed to store account information: ' + updateError.message },
-        { status: 500 }
+        { error: 'Failed to store account information: ' + updateError.message, code: 'ACCOUNT_STORAGE_FAILED' },
+        { status: 500, headers: corsHeaders }
       );
     }
 
@@ -186,9 +182,10 @@ export async function POST(request: NextRequest) {
           {
             error: 'Stripe Connect not enabled',
             details: 'Your Stripe account needs to be set up for Connect. Please visit https://stripe.com/docs/connect to enable Connect for your account.',
-            action: 'enable_connect'
+            action: 'enable_connect',
+            code: 'STRIPE_CONNECT_NOT_ENABLED',
           },
-          { status: 400 }
+          { status: 400, headers: corsHeaders }
         );
       }
 
@@ -198,27 +195,28 @@ export async function POST(request: NextRequest) {
             error: 'Platform profile setup required',
             details: 'You need to complete your Stripe Connect platform profile setup. Please visit https://dashboard.stripe.com/settings/connect/platform-profile to complete the setup.',
             action: 'setup_platform_profile',
-            url: 'https://dashboard.stripe.com/settings/connect/platform-profile'
+            url: 'https://dashboard.stripe.com/settings/connect/platform-profile',
+            code: 'PLATFORM_PROFILE_SETUP_REQUIRED',
           },
-          { status: 400 }
+          { status: 400, headers: corsHeaders }
         );
       }
 
       return NextResponse.json(
-        { error: `Stripe error: ${error.message}` },
-        { status: 400 }
+        { error: `Stripe error: ${error.message}`, code: 'STRIPE_INVALID_REQUEST' },
+        { status: 400, headers: corsHeaders }
       );
     }
 
     if (error.message?.includes('relation') && error.message?.includes('does not exist')) {
       return NextResponse.json(
-        { error: 'Database tables not set up. Please run the database setup script first.' },
-        { status: 500 }
+        { error: 'Database tables not set up. Please run the database setup script first.', code: 'DB_NOT_SET_UP' },
+        { status: 500, headers: corsHeaders }
       );
     }
 
     return NextResponse.json(
-      { error: `Internal server error: ${error.message || 'Unknown error'}` },
+      { error: `Internal server error: ${error.message || 'Unknown error'}`, code: 'INTERNAL_ERROR' },
       { status: 500, headers: corsHeaders }
     );
   }
