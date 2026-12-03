@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { stripe } from '@/src/lib/stripe';
 import { getPaymentIntentPaymentMethodType } from '@/src/lib/stripe-payment-intent-metadata';
 import {
+  isDestinationChargeTip,
   isTipPaymentIntent,
   recoverMissingTipRowsFromMetadata,
 } from '@/src/lib/tip-payment-intent-webhook';
@@ -132,6 +133,15 @@ export async function reconcileTipPaymentIntent(
   // Running this concurrently with a webhook firing for the same PI is safe:
   // whichever gets the row lock first wins, the other sees 'completed' and
   // no-ops once it gets the lock.
+  //
+  // p_skip_wallet_credit must be derived here too, from the retrieved
+  // PaymentIntent's own transfer_data -- this job runs on a schedule
+  // (/api/cron/reconcile-pending-tips, every 15 minutes) and from an admin
+  // manual trigger, independently of the webhook path. Omitting it would
+  // silently reintroduce the double-credit bug for any destination-charged
+  // tip that happens to get picked up here (e.g. a delayed/missed webhook).
+  const skipWalletCredit = isDestinationChargeTip(paymentIntent);
+
   const { data: txResult, error: txError } = await supabase.rpc('finalize_tip_transaction', {
     p_payment_intent_id: paymentIntentId,
     p_creator_id: creatorId,
@@ -143,6 +153,7 @@ export async function reconcileTipPaymentIntent(
     p_platform_fee_percent: feePct,
     p_payment_method_type: paymentMethodType,
     p_tip_message: tipMessage || null,
+    p_skip_wallet_credit: skipWalletCredit,
   });
 
   if (txError) {
