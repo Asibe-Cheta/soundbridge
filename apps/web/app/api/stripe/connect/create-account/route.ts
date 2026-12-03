@@ -118,10 +118,23 @@ export async function POST(request: NextRequest) {
 
     // existingAccount was already fetched above (needed earlier for country
     // derivation) -- reused here rather than queried a second time.
+    //
+    // Service role, not the user's own session client: stripe_account_id,
+    // verification_status, and is_verified are intentionally NOT in
+    // authenticated's column grant on creator_bank_accounts as of
+    // 20261125100000_emergency_lock_money_tables.sql (a user's own client
+    // can no longer self-verify or self-assign a Stripe account id). Postgres
+    // rejects the WHOLE statement when any referenced column lacks the
+    // privilege, not just those columns, so writing these with `supabase`
+    // here fails outright with "permission denied for table
+    // creator_bank_accounts" -- user.id is still the server-derived,
+    // already-authenticated user.id from getSupabaseRouteClient above, never
+    // client-supplied.
+    const service = createServiceClient();
     let updateError;
 
     if (existingAccount) {
-      const { error } = await supabase
+      const { error } = await service
         .from('creator_bank_accounts')
         .update({
           stripe_account_id: account.id,
@@ -133,7 +146,7 @@ export async function POST(request: NextRequest) {
 
       updateError = error;
     } else {
-      const { error } = await supabase
+      const { error } = await service
         .from('creator_bank_accounts')
         .insert({
           user_id: user.id,
