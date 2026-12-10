@@ -1,10 +1,10 @@
 /**
  * Tip Room custom "Other amount" validation. Shared between the client UI
  * (disables Pay / shows inline error) and the server route (never trusts
- * the client value). Min matches the app-wide MINIMUM_TIP_AMOUNTS.gbp in
- * platform-fees.ts — Tip Room does not get its own lower floor.
+ * the client value). Tip Room has its own lower floor (£2.75), below the
+ * app-wide MINIMUM_TIP_AMOUNTS.gbp (£4) in platform-fees.ts.
  */
-export const TIP_ROOM_MIN_GBP = 4;
+export const TIP_ROOM_MIN_GBP = 2.75;
 export const TIP_ROOM_MAX_GBP = 500;
 
 export type TipRoomAmountValidation =

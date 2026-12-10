@@ -10,10 +10,16 @@ test('accepts amounts within range with up to 2 decimals', () => {
   assert.deepEqual(validateTipRoomAmount(TIP_ROOM_MIN_GBP), { ok: true, amount: TIP_ROOM_MIN_GBP });
 });
 
+test('minimum is £2.75: 2.75 and 3 accepted', () => {
+  assert.equal(TIP_ROOM_MIN_GBP, 2.75);
+  assert.deepEqual(validateTipRoomAmount('2.75'), { ok: true, amount: 2.75 });
+  assert.deepEqual(validateTipRoomAmount('3'), { ok: true, amount: 3 });
+});
+
 test('rejects below the floor', () => {
-  const result = validateTipRoomAmount('3.99');
+  const result = validateTipRoomAmount('2.74');
   assert.equal(result.ok, false);
-  if (!result.ok) assert.match(result.error, /Minimum tip/);
+  if (!result.ok) assert.equal(result.error, 'Minimum tip is £2.75.');
 });
 
 test('rejects above the cap', () => {
