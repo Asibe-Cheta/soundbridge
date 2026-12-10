@@ -7,52 +7,14 @@ import {
   paymentIntentCustomerOptions,
   type StripePayerProfile,
 } from '@/src/lib/stripe-payment-sheet-customer';
-import { PLATFORM_FEE_DECIMAL, PLATFORM_FEE_PERCENT, getMinimumTipAmount } from '@/src/lib/platform-fees';
+import { PLATFORM_FEE_DECIMAL, PLATFORM_FEE_PERCENT } from '@/src/lib/platform-fees';
 import { createServerClient } from '@/src/lib/supabase';
 import { createPayPalPendingCharge } from '@/src/lib/paypal-pending-charge';
-
-const STRIPE_SUPPORTED_CURRENCIES = new Set([
-  'usd', 'gbp', 'eur', 'cad', 'aud', 'sgd', 'hkd', 'jpy', 'nzd', 'dkk', 'sek', 'nok', 'chf',
-  'mxn', 'brl', 'inr', 'pln', 'zar', 'krw', 'try', 'thb', 'myr', 'php', 'idr', 'aed', 'sar', 'ils',
-  'egp', 'ars', 'clp', 'cop', 'pen', 'vnd', 'cny',
-]);
-
-const STRIPE_MIN_AMOUNTS: Record<string, number> = {
-  usd: 0.5,
-  gbp: 0.3,
-  eur: 0.5,
-  jpy: 50,
-  krw: 500,
-  inr: 0.5,
-  mxn: 10,
-  brl: 0.5,
-  aud: 0.5,
-  cad: 0.5,
-  chf: 0.5,
-  dkk: 2.5,
-  nok: 3,
-  sek: 3,
-  sgd: 0.5,
-  hkd: 4,
-  nzd: 0.5,
-  thb: 15,
-  myr: 2,
-  php: 25,
-  idr: 5000,
-  vnd: 10000,
-  aed: 2,
-  sar: 2,
-  ils: 2,
-  pln: 2,
-  zar: 5,
-  try: 2,
-  egp: 15,
-  ars: 100,
-  clp: 500,
-  cop: 2000,
-  pen: 2,
-  cny: 3,
-};
+import {
+  FAN_LANDING_TIP_FALLBACK_CURRENCY,
+  resolveCreatorTipCurrency,
+  validateFanTipCurrencyAndAmount,
+} from '@/src/lib/tip-currency';
 
 function stripeAmountInMinorUnits(amountMajor: number, currencyLower: string): number {
   const zeroDecimal = new Set([
@@ -104,6 +66,8 @@ export async function POST(request: NextRequest) {
       name?: string;
       message?: string;
       provider?: string;
+      /** Currency the fan page displayed; must equal the server-resolved charge currency. */
+      currency?: string;
     } | null;
 
     if (!body?.creatorId || !body.email?.trim()) {
@@ -132,17 +96,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Creator not found' }, { status: 404, headers: corsHeaders });
     }
 
-    const { data: creatorWallets } = await supabase
-      .from('user_wallets')
-      .select('currency, balance')
-      .eq('user_id', creatorId)
-      .order('balance', { ascending: false });
-
-    const creatorCurrencyRaw = creatorWallets?.[0]?.currency ?? 'GBP';
-    const creatorCurrencyLower = String(creatorCurrencyRaw).toLowerCase();
-    const tipCurrencyLower = STRIPE_SUPPORTED_CURRENCIES.has(creatorCurrencyLower)
-      ? creatorCurrencyLower
-      : 'gbp';
+    // Same resolver the fan page uses to pick its displayed currency.
+    const tipCurrencyLower = await resolveCreatorTipCurrency(supabase, creatorId, FAN_LANDING_TIP_FALLBACK_CURRENCY);
     const tipCurrency = tipCurrencyLower.toUpperCase();
 
     const rawAmount = body.amount != null ? Number(body.amount) : 1;
@@ -150,17 +105,16 @@ export async function POST(request: NextRequest) {
     if (tipAmount > 10_000) {
       return NextResponse.json({ error: 'Tip amount is too large' }, { status: 400, headers: corsHeaders });
     }
-    const minAmount = Math.max(
-      STRIPE_MIN_AMOUNTS[tipCurrencyLower] ?? STRIPE_MIN_AMOUNTS.gbp ?? 0.3,
-      getMinimumTipAmount(tipCurrencyLower),
-    );
-    if (tipAmount < minAmount) {
-      return NextResponse.json(
-        // No Gift Bundle mention here — this is the guest/unauthenticated tip
-        // flow, and Gift Bundle requires a SoundBridge account.
-        { error: 'Minimum tip is $5 (£4, €4.50).' },
-        { status: 400, headers: corsHeaders }
-      );
+    // Reject if the displayed currency differs from the charge currency, or the
+    // amount is under the minimum for the resolved currency. No Gift Bundle
+    // mention — guest flow, and Gift Bundle requires a SoundBridge account.
+    const check = validateFanTipCurrencyAndAmount({
+      clientCurrency: body.currency,
+      resolvedCurrency: tipCurrencyLower,
+      amount: tipAmount,
+    });
+    if (!check.ok) {
+      return NextResponse.json({ error: check.error }, { status: check.status, headers: corsHeaders });
     }
 
     const platformFeeRate = PLATFORM_FEE_DECIMAL;

@@ -38,7 +38,10 @@ export type FanLandingClientProps = {
   followerAvatars: FanLandingFollowerAvatar[];
   joinCommunityUrl: string;
   schemeArtistUrl: string;
+  /** Server-resolved Stripe charge currency (resolveCreatorTipCurrency) — never an unsupported wallet currency like NGN. */
   tipCurrency: string;
+  /** Minimum card tip in tipCurrency, from getCardTipMinimum on the server. */
+  tipMinimum: number;
 };
 
 const stripePromise = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY ? getStripeJsPromise() : null;
@@ -57,14 +60,6 @@ function formatDuration(seconds: number | null): string {
   const s = Math.floor(seconds % 60);
   return `${m}:${String(s).padStart(2, '0')}`;
 }
-
-// Matches MINIMUM_TIP_AMOUNTS in src/lib/platform-fees.ts.
-const MINIMUM_TIP_AMOUNTS: Record<string, number> = {
-  usd: 5,
-  gbp: 4,
-  eur: 4.5,
-  ngn: 7500,
-};
 
 function currencySymbol(c: string): string {
   const x = c.toUpperCase();
@@ -163,6 +158,7 @@ export function FanLandingClient({
   followerAvatars,
   schemeArtistUrl,
   tipCurrency,
+  tipMinimum,
 }: FanLandingClientProps) {
   const [bioExpanded, setBioExpanded] = useState(false);
   const [tipOpen, setTipOpen] = useState(false);
@@ -170,10 +166,9 @@ export function FanLandingClient({
   const [celebrate, setCelebrate] = useState(false);
   const [email, setEmail] = useState('');
   const [guestName, setGuestName] = useState('');
-  // Matches MINIMUM_TIP_AMOUNTS in src/lib/platform-fees.ts — mirrored here since
-  // this is a client component and tipCurrency is already the server-resolved
-  // charge currency (post Stripe-support fallback), not something to re-derive.
-  const minTip = MINIMUM_TIP_AMOUNTS[tipCurrency.toLowerCase()] ?? MINIMUM_TIP_AMOUNTS.usd;
+  // Both come from the server's shared resolver, so the displayed currency and
+  // minimum always match what fan-landing-tip will charge.
+  const minTip = tipMinimum;
   const [tipAmount, setTipAmount] = useState(minTip);
   const [provider, setProvider] = useState<'card' | 'paypal'>('card');
   const [clientSecret, setClientSecret] = useState<string | null>(null);
@@ -259,6 +254,7 @@ export function FanLandingClient({
         body: JSON.stringify({
           creatorId,
           amount: tipAmount,
+          currency: tipCurrency,
           email: email.trim(),
           name: guestName.trim() || undefined,
         }),
@@ -682,6 +678,7 @@ export function FanLandingClient({
                     createOrderPayload={{
                       creatorId,
                       amount: tipAmount,
+                      currency: tipCurrency,
                       email: email.trim(),
                       name: guestName.trim() || undefined,
                     }}

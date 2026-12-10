@@ -4,6 +4,11 @@ import { notFound, redirect } from 'next/navigation';
 import { createServerClient } from '@/src/lib/supabase';
 import { resolveCreatorProfileBySlug } from '@/src/lib/creator-profile-slug';
 import { getSiteUrl } from '@/src/lib/site-url';
+import {
+  FAN_LANDING_TIP_FALLBACK_CURRENCY,
+  getCardTipMinimum,
+  resolveCreatorTipCurrency,
+} from '@/src/lib/tip-currency';
 import { FanLandingClient, type FanLandingFollowerAvatar, type FanLandingTrack } from './FanLandingClient';
 
 interface PageProps {
@@ -139,13 +144,11 @@ export default async function FanLandingHomePage({ params }: PageProps) {
   const joinCommunityUrl = `${SITE_URL}/${encodeURIComponent(canonicalSlug)}/home`;
   const schemeArtistUrl = `soundbridge://artist/${encodeURIComponent(canonicalSlug)}`;
 
-  const { data: creatorWallets } = await supabase
-    .from('user_wallets')
-    .select('currency')
-    .eq('user_id', creatorId)
-    .order('balance', { ascending: false })
-    .limit(1);
-  const tipCurrency = String(creatorWallets?.[0]?.currency ?? 'GBP').toUpperCase();
+  // Same resolver fan-landing-tip uses to pick the charge currency, so the
+  // displayed currency always equals the charged one (NGN wallets show GBP).
+  const tipCurrencyLower = await resolveCreatorTipCurrency(supabase, creatorId, FAN_LANDING_TIP_FALLBACK_CURRENCY);
+  const tipCurrency = tipCurrencyLower.toUpperCase();
+  const tipMinimum = getCardTipMinimum(tipCurrencyLower);
 
   return (
     <FanLandingClient
@@ -162,6 +165,7 @@ export default async function FanLandingHomePage({ params }: PageProps) {
         joinCommunityUrl={joinCommunityUrl}
         schemeArtistUrl={schemeArtistUrl}
         tipCurrency={tipCurrency}
+        tipMinimum={tipMinimum}
       />
   );
 }
