@@ -94,8 +94,15 @@ export async function markEarlyAdopterConverted(
 ): Promise<void> {
   const [{ data: profile }, { data: existing }] = await Promise.all([
     supabase.from('profiles').select('early_adopter').eq('id', userId).maybeSingle(),
-    supabase.from('early_adopter_conversion').select('user_id').eq('user_id', userId).maybeSingle(),
+    supabase
+      .from('early_adopter_conversion')
+      .select('user_id, converted_to_paid')
+      .eq('user_id', userId)
+      .maybeSingle(),
   ]);
+
+  // Idempotent: renewals and duplicate webhook deliveries keep the first converted_at.
+  if (existing?.converted_to_paid === true) return;
 
   const isEarlyAdopter =
     profile?.early_adopter === true ||

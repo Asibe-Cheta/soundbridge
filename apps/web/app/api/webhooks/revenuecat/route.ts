@@ -10,6 +10,9 @@
  * - CANCELLATION only turns off auto-renew: access is kept until EXPIRATION.
  * - EXPIRATION downgrades to free unless RevenueCat still shows a paid
  *   entitlement or the user holds a recorded manual grant.
+ * - Safe to receive the same event twice (this endpoint AND the legacy RevenueCat
+ *   branch of /api/webhooks/subscription): dates come from the event, the
+ *   downgrade is a conditional claim, and conversions are idempotent and owned here.
  * Do not send duplicate email if /api/subscriptions/sync-revenuecat ran within last 60 seconds.
  * @see WEB_TEAM_SUBSCRIPTION_UPGRADE_EMAIL.md
  */
@@ -24,15 +27,17 @@ import {
   getPlanFeatures,
   type SubscriptionTier,
 } from '@/src/lib/subscription-plan-email';
+import { hasRecordedManualGrant } from '@/src/lib/revenuecat-entitlements';
 import {
-  hasRecordedManualGrant,
-  shouldSkipRevenueCatDowngradeToFree,
-} from '@/src/lib/revenuecat-entitlements';
+  expireSubscriptionProfile,
+  isStaleRevenueCatActivation,
+  recordRevenueCatPurchaseConversions,
+} from '@/src/lib/revenuecat-profile-transitions';
 import {
   getRevenueCatWebhookSecret,
   isRevenueCatWebhookAuthorized,
 } from '@/src/lib/revenuecat-webhook-auth';
-import { msToIso, planRevenueCatWebhookAction } from '@/src/lib/revenuecat-webhook-plan';
+import { msToIso, planRevenueCatWebhookAction, productIdToPeriod } from '@/src/lib/revenuecat-webhook-plan';
 
 const MANAGE_URL = 'https://soundbridge.live/settings/billing';
 const DUPLICATE_EMAIL_WINDOW_MS = 60 * 1000; // 60 seconds
@@ -93,6 +98,10 @@ export async function POST(request: NextRequest) {
     const expiresAt = msToIso(event.expiration_at_ms);
 
     if (action.kind === 'cancel') {
+      if (await hasRecordedManualGrant(supabase, appUserId)) {
+        // Don't overwrite a recorded grant's end date with the store expiry.
+        return NextResponse.json({ received: true, skipped: 'recorded_manual_grant' });
+      }
       // Auto-renew off. Keep tier; record the cancel and the date access runs to.
       const { error } = await supabase
         .from('profiles')
@@ -108,23 +117,28 @@ export async function POST(request: NextRequest) {
     }
 
     if (action.kind === 'expire') {
-      if (await shouldSkipRevenueCatDowngradeToFree(supabase, appUserId)) {
-        console.log('[webhooks/revenuecat] EXPIRATION skipped; RevenueCat or a recorded grant still active:', appUserId);
-        return NextResponse.json({ received: true, skipped: 'still_entitled' });
+      try {
+        const outcome = await expireSubscriptionProfile(supabase, appUserId);
+        console.log('[webhooks/revenuecat] EXPIRATION:', appUserId, outcome);
+        return NextResponse.json({ received: true, action: outcome });
+      } catch (error) {
+        console.error('[webhooks/revenuecat] Error expiring profile:', error);
+        return NextResponse.json({ received: true });
       }
-      const { error } = await supabase
-        .from('profiles')
-        .update({
-          subscription_tier: 'free',
-          subscription_status: 'expired',
-          updated_at: nowIso,
-        })
-        .eq('id', appUserId);
-      if (error) console.error('[webhooks/revenuecat] Error expiring profile:', error);
-      return NextResponse.json({ received: true, action: 'expired' });
     }
 
     // action.kind === 'activate'
+    if (isStaleRevenueCatActivation(event.expiration_at_ms)) {
+      // Late retry / out-of-order delivery: never re-grant a period that has already ended.
+      console.log('[webhooks/revenuecat] Stale activation ignored:', appUserId, eventType);
+      return NextResponse.json({ received: true, ignored: 'stale_activation' });
+    }
+    const isPaidPurchase = eventType.toUpperCase() !== 'TEMPORARY_ENTITLEMENT_GRANT';
+    const activePeriod = productIdToPeriod(
+      eventType.toUpperCase() === 'PRODUCT_CHANGE'
+        ? event.new_product_id ?? event.product_id
+        : event.product_id ?? event.new_product_id
+    );
     const newTier = action.tier;
     const previousTier = normalizeTier(profile.subscription_tier ?? 'free');
     const updatedAt = profile.updated_at ? new Date(profile.updated_at).getTime() : 0;
@@ -137,6 +151,7 @@ export async function POST(request: NextRequest) {
         .update({ revenuecat_customer_id: String(appUserId), updated_at: nowIso })
         .eq('id', appUserId);
       console.log('[webhooks/revenuecat] Recorded manual grant kept; stamped revenuecat_customer_id:', appUserId);
+      if (isPaidPurchase) await recordRevenueCatPurchaseConversions(supabase, appUserId, newTier);
       return NextResponse.json({ received: true, skipped: 'recorded_manual_grant' });
     }
 
@@ -146,6 +161,7 @@ export async function POST(request: NextRequest) {
         subscription_tier: newTier,
         subscription_status: 'active',
         revenuecat_customer_id: String(appUserId),
+        ...(activePeriod ? { subscription_period: activePeriod } : {}),
         ...(msToIso(event.purchased_at_ms) ? { subscription_start_date: msToIso(event.purchased_at_ms) } : {}),
         subscription_period_end: expiresAt,
         subscription_renewal_date: expiresAt,
@@ -157,6 +173,8 @@ export async function POST(request: NextRequest) {
       console.error('[webhooks/revenuecat] Error updating profile:', updateError);
       return NextResponse.json({ received: true }, { status: 200 });
     }
+
+    if (isPaidPurchase) await recordRevenueCatPurchaseConversions(supabase, appUserId, newTier);
 
     // Send upgrade email only when tier went up and not within 60s of last update (avoid duplicate with sync-revenuecat)
     if (isUpgrade(previousTier, newTier) && !withinDuplicateWindow) {

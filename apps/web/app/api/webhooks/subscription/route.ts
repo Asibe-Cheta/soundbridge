@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import Stripe from 'stripe';
 import { createServiceClient } from '@/src/lib/supabase';
-import { grantGracePeriod } from '@/src/lib/grace-period-service';
 import { stripe } from '@/src/lib/stripe';
+import { hasRecordedManualGrant } from '@/src/lib/revenuecat-entitlements';
 import {
-  hasRecordedManualGrant,
-  shouldSkipRevenueCatDowngradeToFree,
-} from '@/src/lib/revenuecat-entitlements';
+  expireSubscriptionProfile,
+  isStaleRevenueCatActivation,
+} from '@/src/lib/revenuecat-profile-transitions';
 import {
   getLegacySubscriptionWebhookRevenueCatSecret,
   isRevenueCatWebhookAuthorized,
@@ -151,6 +151,12 @@ async function handleRevenueCatWebhook(supabase: any, payload: any) {
         console.warn('⚠️ REVENUECAT: Unmapped product_id, skip activation:', productId, 'event:', eventType);
         break;
       }
+      if (isStaleRevenueCatActivation(event?.expiration_at_ms)) {
+        console.log('ℹ️ REVENUECAT: Stale activation ignored (expiry already passed):', userId, eventType);
+        break;
+      }
+      // Same event also reaches /api/webhooks/revenuecat, which owns the
+      // referral / early-adopter conversions; don't record them here too.
       await handleSubscriptionActivated(supabase, {
         userId,
         tier,
@@ -159,6 +165,7 @@ async function handleRevenueCatWebhook(supabase: any, payload: any) {
         startDate: purchaseDate || new Date(),
         renewalDate: expiresDate,
         revenuecatCustomerId: userId,
+        recordConversions: false,
       });
       break;
 
@@ -380,6 +387,8 @@ async function handleSubscriptionActivated(supabase: any, data: {
   renewalDate: Date | null;
   stripeCustomerId?: string;
   revenuecatCustomerId?: string;
+  /** Default true. False for RevenueCat events (conversions are recorded by /api/webhooks/revenuecat). */
+  recordConversions?: boolean;
 }) {
   console.log('✅ ACTIVATING SUBSCRIPTION:', data.userId, data.tier, data.period);
 
@@ -417,8 +426,10 @@ async function handleSubscriptionActivated(supabase: any, data: {
   }
 
   console.log('✅ Subscription activated for user:', data.userId);
-  await recordReferralConversion(supabase, data.userId, data.tier);
-  await markEarlyAdopterConverted(supabase, data.userId);
+  if (data.recordConversions !== false) {
+    await recordReferralConversion(supabase, data.userId, data.tier);
+    await markEarlyAdopterConverted(supabase, data.userId);
+  }
 
   // TODO: Send welcome email
   await sendEmail(data.userId, 'welcome', {
@@ -468,52 +479,15 @@ async function handleSubscriptionExpired(supabase: any, data: {
 }) {
   console.log('⏰ EXPIRING SUBSCRIPTION:', data.userId);
 
-  if (await shouldSkipRevenueCatDowngradeToFree(supabase, data.userId)) {
-    console.log(
-      '⏰ EXPIRATION skipped; promotional or DB-backed access still active:',
-      data.userId
-    );
+  // Shared with /api/webhooks/revenuecat: skips if still entitled; the paid -> free
+  // flip is a conditional claim, so the grace period is granted at most once even
+  // when both webhooks process the same EXPIRATION concurrently.
+  const outcome = await expireSubscriptionProfile(supabase, data.userId);
+  if (outcome === 'skipped_still_entitled') {
+    console.log('⏰ EXPIRATION skipped; promotional or DB-backed access still active:', data.userId);
     return;
   }
-
-  // Get current tier before downgrading
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('subscription_tier')
-    .eq('id', data.userId)
-    .single();
-
-  const currentTier = profile?.subscription_tier || 'free';
-
-  // Grant grace period if downgrading from paid tier to free
-  if (currentTier !== 'free') {
-    const normalizedTier = currentTier === 'pro' ? 'premium' : currentTier === 'enterprise' ? 'unlimited' : currentTier;
-    if (normalizedTier === 'premium' || normalizedTier === 'unlimited') {
-      const graceResult = await grantGracePeriod(data.userId, normalizedTier as 'premium' | 'unlimited', 'free');
-      if (graceResult.success) {
-        console.log(`✅ Grace period granted to user ${data.userId} until ${graceResult.gracePeriodEnds}`);
-      } else {
-        console.log(`⚠️ Grace period not granted to user ${data.userId}: ${graceResult.error}`);
-      }
-    }
-  }
-
-  const { error } = await supabase
-    .from('profiles')
-    .update({
-      subscription_tier: 'free',
-      subscription_status: 'expired',
-      subscription_period: null,
-      custom_username: null, // Remove custom URL
-    })
-    .eq('id', data.userId);
-
-  if (error) {
-    console.error('❌ Error expiring subscription:', error);
-    throw error;
-  }
-
-  console.log('✅ Subscription expired, reverted to free for user:', data.userId);
+  console.log('✅ Subscription expiry processed for user:', data.userId, outcome);
 
   // TODO: Send expiration notification email
   await sendEmail(data.userId, 'expiration', {});

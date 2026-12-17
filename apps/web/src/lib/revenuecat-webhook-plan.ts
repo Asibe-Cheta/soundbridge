@@ -29,6 +29,15 @@ export function productIdToPaidTier(productId: string | null | undefined): PaidT
   return null;
 }
 
+/** Billing period from a RevenueCat product id (same rules as the legacy parser), or null. */
+export function productIdToPeriod(productId: string | null | undefined): 'monthly' | 'annual' | null {
+  if (!productId) return null;
+  const id = productId.toLowerCase();
+  if (id.includes('monthly') || id.includes('month')) return 'monthly';
+  if (id.includes('annual') || id.includes('year')) return 'annual';
+  return null;
+}
+
 export function planRevenueCatWebhookAction(event: {
   type?: string | null;
   product_id?: string | null;
