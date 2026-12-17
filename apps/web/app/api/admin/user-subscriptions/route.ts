@@ -57,6 +57,23 @@ function normalizeEffectiveTier(profileTier: string | null, legacyTier: string |
   );
 }
 
+/**
+ * total_subscribed / by_tier / by_status: every non-free tier (paid + granted).
+ * paid_subscribers: payment record (RevenueCat customer or Stripe subscription)
+ *   AND status active/trialing AND end date in the future.
+ * granted_free: every other non-free tier. Null when the summary RPC is the old
+ *   version or unavailable (cannot be computed here).
+ */
+type SubscriptionSummary = {
+  total_subscribed: number;
+  by_tier: Record<string, number>;
+  by_status: Record<string, number>;
+  paid_subscribers: number | null;
+  granted_free: number | null;
+  paid_by_tier: Record<string, number>;
+  granted_by_tier: Record<string, number>;
+};
+
 function isPaidTier(tier: string | null | undefined): boolean {
   const t = String(tier ?? 'free').toLowerCase();
   return t !== 'free' && t !== '';
@@ -70,7 +87,7 @@ async function fetchSubscriptionsFallback(
   tier: string | null,
   status: string | null,
   paidOnly: boolean,
-): Promise<{ rows: SubscriptionRow[]; total: number; summary: { total_subscribed: number; by_tier: Record<string, number>; by_status: Record<string, number> } }> {
+): Promise<{ rows: SubscriptionRow[]; total: number; summary: SubscriptionSummary }> {
   const { data: profileRows, error: profileError } = await supabase
     .from('profiles')
     .select(
@@ -221,6 +238,10 @@ async function fetchSubscriptionsFallback(
       total_subscribed: paidRows.length,
       by_tier: byTier,
       by_status: byStatus,
+      paid_subscribers: null,
+      granted_free: null,
+      paid_by_tier: {},
+      granted_by_tier: {},
     },
   };
 }
@@ -249,18 +270,28 @@ export async function GET(request: NextRequest) {
 
     const { data: summaryData, error: summaryError } = await supabase.rpc('admin_user_subscriptions_summary');
 
-    let summary: { total_subscribed: number; by_tier: Record<string, number>; by_status: Record<string, number> } = {
+    let summary: SubscriptionSummary = {
       total_subscribed: 0,
       by_tier: {},
       by_status: {},
+      paid_subscribers: null,
+      granted_free: null,
+      paid_by_tier: {},
+      granted_by_tier: {},
     };
 
     if (!summaryError && summaryData) {
       const row = Array.isArray(summaryData) ? summaryData[0] : summaryData;
+      const optionalCount = (v: unknown) => (v === undefined || v === null ? null : Number(v));
       summary = {
         total_subscribed: Number(row?.total_subscribed ?? 0),
         by_tier: (row?.by_tier ?? {}) as Record<string, number>,
         by_status: (row?.by_status ?? {}) as Record<string, number>,
+        // Present once migration 03 (paid vs granted) is applied; null before.
+        paid_subscribers: optionalCount(row?.paid_subscribers),
+        granted_free: optionalCount(row?.granted_free),
+        paid_by_tier: (row?.paid_by_tier ?? {}) as Record<string, number>,
+        granted_by_tier: (row?.granted_by_tier ?? {}) as Record<string, number>,
       };
     }
 

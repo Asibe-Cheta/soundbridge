@@ -31,9 +31,16 @@ type UserSubscription = {
 };
 
 type Summary = {
+  /** Every non-free tier: paid + granted. */
   total_subscribed: number;
   by_tier: Record<string, number>;
   by_status: Record<string, number>;
+  /** Payment record + active + not expired. Null until DB migration 03 is applied. */
+  paid_subscribers?: number | null;
+  /** Non-free tier without a live payment (promo, partner, institutional, manual). */
+  granted_free?: number | null;
+  paid_by_tier?: Record<string, number>;
+  granted_by_tier?: Record<string, number>;
 };
 
 const TIER_OPTIONS = [
@@ -210,9 +217,15 @@ export default function UserSubscriptionsAdminPage() {
 
         {summary && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <StatCard theme={theme} label="Paid subscribers" value={summary.total_subscribed} />
-            {tierBreakdown.slice(0, 3).map((plan) => (
-              <StatCard key={plan} theme={theme} label={tierLabel(plan)} value={summary.by_tier[plan] ?? 0} />
+            <StatCard theme={theme} label="Paid" value={summary.paid_subscribers ?? '—'} />
+            <StatCard theme={theme} label="Granted (free)" value={summary.granted_free ?? '—'} />
+            {tierBreakdown.slice(0, 2).map((plan) => (
+              <StatCard
+                key={plan}
+                theme={theme}
+                label={`${tierLabel(plan)} (paid + granted)`}
+                value={summary.by_tier[plan] ?? 0}
+              />
             ))}
           </div>
         )}
@@ -286,7 +299,7 @@ export default function UserSubscriptionsAdminPage() {
               onChange={(e) => setPaidOnly(e.target.checked)}
               className="rounded border-gray-400"
             />
-            Show paid subscribers only
+            Show non-free tiers only (paid + granted)
           </label>
         </div>
 

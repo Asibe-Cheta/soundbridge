@@ -4,9 +4,13 @@ import { createServiceClient } from '@/src/lib/supabase';
 import { grantGracePeriod } from '@/src/lib/grace-period-service';
 import { stripe } from '@/src/lib/stripe';
 import {
-  hasManualPermanentSubscriptionGrant,
+  hasRecordedManualGrant,
   shouldSkipRevenueCatDowngradeToFree,
 } from '@/src/lib/revenuecat-entitlements';
+import {
+  getLegacySubscriptionWebhookRevenueCatSecret,
+  isRevenueCatWebhookAuthorized,
+} from '@/src/lib/revenuecat-webhook-auth';
 import { markEarlyAdopterConverted } from '@/src/lib/early-adopter-conversion';
 import { recordReferralConversion } from '@/src/lib/partner-referrals';
 
@@ -32,7 +36,8 @@ function getSubscriptionWebhookSecret(): string {
  *
  * SECURITY:
  * - Stripe webhooks are verified using signature validation
- * - RevenueCat webhooks are verified using Authorization header
+ * - RevenueCat webhooks MUST carry the configured Authorization header (fail closed).
+ *   Prefer /api/webhooks/revenuecat for RevenueCat; this branch is legacy.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -79,55 +84,23 @@ export async function POST(request: NextRequest) {
       return response;
     }
 
-    // Check if it's a RevenueCat webhook (has Authorization header)
-    else if (authHeader) {
-      console.log('🍎 Verifying RevenueCat webhook authorization...');
-
-      payload = JSON.parse(body);
-
-      // Verify RevenueCat authorization (optional but recommended)
-      const expectedAuth = process.env.REVENUECAT_WEBHOOK_SECRET;
-      if (expectedAuth) {
-        const providedAuth = authHeader.replace('Bearer ', '');
-        if (providedAuth !== expectedAuth) {
-          console.error('❌ RevenueCat authorization failed');
-          return NextResponse.json(
-            { error: 'Unauthorized' },
-            { status: 401, headers: corsHeaders }
-          );
-        }
-        console.log('✅ RevenueCat authorization verified');
+    // Legacy RevenueCat branch: the secret is REQUIRED (fail closed). Requests
+    // with no Authorization header are no longer accepted as RevenueCat events.
+    // The canonical RevenueCat endpoint is /api/webhooks/revenuecat; this branch
+    // stays only until the RevenueCat dashboard is confirmed to point there.
+    if (!isRevenueCatWebhookAuthorized(authHeader, getLegacySubscriptionWebhookRevenueCatSecret())) {
+      if (authHeader && !getLegacySubscriptionWebhookRevenueCatSecret()) {
+        console.error('❌ REVENUECAT_WEBHOOK_SECRET / REVENUECAT_WEBHOOK_AUTHORIZATION not set; rejecting');
       }
-
-      return handleRevenueCatWebhook(supabase, payload);
+      return NextResponse.json(
+        { error: authHeader ? 'Unauthorized' : 'Missing Stripe signature or Authorization header' },
+        { status: 401, headers: corsHeaders }
+      );
     }
 
-    // Unknown webhook source
-    else {
-      payload = JSON.parse(body);
-      console.log('📨 WEBHOOK: Received subscription event:', payload.type || payload.event);
-
-      // Fallback: Try to detect based on payload structure
-      const isRevenueCat = payload.type && payload.type.startsWith('INITIAL_PURCHASE') || payload.event && payload.event.type;
-      const isStripe = payload.object === 'event';
-
-      if (isRevenueCat) {
-        console.warn('⚠️ RevenueCat webhook received without Authorization header - please configure it for security');
-        return handleRevenueCatWebhook(supabase, payload);
-      } else if (isStripe) {
-        console.error('❌ Stripe webhook received without signature - rejecting for security');
-        return NextResponse.json(
-          { error: 'Missing Stripe signature' },
-          { status: 401, headers: corsHeaders }
-        );
-      } else {
-        console.error('❌ WEBHOOK: Unknown webhook source');
-        return NextResponse.json(
-          { error: 'Unknown webhook source' },
-          { status: 400, headers: corsHeaders }
-        );
-      }
-    }
+    console.log('🍎 RevenueCat webhook authorization verified (legacy endpoint)');
+    payload = JSON.parse(body);
+    return handleRevenueCatWebhook(supabase, payload);
 
   } catch (error: any) {
     console.error('❌ WEBHOOK: Error processing webhook:', error);
@@ -410,8 +383,8 @@ async function handleSubscriptionActivated(supabase: any, data: {
 }) {
   console.log('✅ ACTIVATING SUBSCRIPTION:', data.userId, data.tier, data.period);
 
-  if (await hasManualPermanentSubscriptionGrant(supabase, data.userId)) {
-    console.log('✅ Activation skipped; manual permanent subscription grant is active:', data.userId);
+  if (await hasRecordedManualGrant(supabase, data.userId)) {
+    console.log('✅ Activation skipped; recorded manual grant is active:', data.userId);
     return;
   }
 
@@ -463,8 +436,8 @@ async function handleSubscriptionCancelled(supabase: any, data: {
 }) {
   console.log('🚫 CANCELLING SUBSCRIPTION:', data.userId);
 
-  if (await hasManualPermanentSubscriptionGrant(supabase, data.userId)) {
-    console.log('🚫 Cancellation skipped; manual permanent subscription grant is active:', data.userId);
+  if (await hasRecordedManualGrant(supabase, data.userId)) {
+    console.log('🚫 Cancellation skipped; recorded manual grant is active:', data.userId);
     return;
   }
 
@@ -554,8 +527,8 @@ async function handlePaymentFailed(supabase: any, data: {
 }) {
   console.log('💔 PAYMENT FAILED:', data.userId);
 
-  if (await hasManualPermanentSubscriptionGrant(supabase, data.userId)) {
-    console.log('💔 Payment failure skipped; manual permanent subscription grant is active:', data.userId);
+  if (await hasRecordedManualGrant(supabase, data.userId)) {
+    console.log('💔 Payment failure skipped; recorded manual grant is active:', data.userId);
     return;
   }
 

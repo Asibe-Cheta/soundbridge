@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseRouteClient } from '@/src/lib/api-auth';
 import { createServiceClient } from '@/src/lib/supabase';
 import { stripe, getPriceId } from '@/src/lib/stripe';
+import { isOnboardingSubscriptionPaid } from '@/src/lib/onboarding-subscription-payment';
 
 // CORS headers for mobile app
 const corsHeaders = {
@@ -212,12 +213,54 @@ export async function POST(request: NextRequest) {
 
     // Confirm the payment intent to charge immediately
     const invoice = subscription.latest_invoice as Stripe.Invoice;
+    let paymentIntentStatus: string | null = null;
+    let paymentIntentClientSecret: string | null = null;
     if (invoice?.payment_intent) {
-      const paymentIntent = invoice.payment_intent as Stripe.PaymentIntent;
-      
+      let paymentIntent = invoice.payment_intent as Stripe.PaymentIntent;
       if (paymentIntent.status === 'requires_confirmation') {
-        await stripe.paymentIntents.confirm(paymentIntent.id);
+        paymentIntent = await stripe.paymentIntents.confirm(paymentIntent.id);
       }
+      paymentIntentStatus = paymentIntent.status;
+      paymentIntentClientSecret = paymentIntent.client_secret ?? null;
+    }
+
+    // Grant nothing until Stripe says the money arrived. An 'incomplete'
+    // subscription (3DS needed, declined, unconfirmed) writes no tier/status;
+    // if it is paid later, the signed invoice.payment_succeeded webhook grants
+    // Pro (activateOnboardingSubscriptionAfterPayment).
+    if (
+      !isOnboardingSubscriptionPaid({
+        subscriptionStatus: subscription.status,
+        invoiceStatus: invoice?.status ?? null,
+        paymentIntentStatus,
+      })
+    ) {
+      if (paymentIntentStatus === 'requires_action' && paymentIntentClientSecret) {
+        return NextResponse.json(
+          {
+            success: false,
+            requires_action: true,
+            client_secret: paymentIntentClientSecret,
+            subscription_id: subscription.id,
+            error: 'Payment needs additional authentication',
+            message: 'Please complete the card authentication to activate Pro. Nothing has been charged yet.',
+          },
+          { status: 402, headers: corsHeaders }
+        );
+      }
+      try {
+        await stripe.subscriptions.cancel(subscription.id);
+      } catch (cancelError) {
+        console.error('❌ Could not cancel unpaid onboarding subscription:', subscription.id, cancelError);
+      }
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Payment not completed',
+          message: 'Your payment did not go through, so Pro was not activated. Please try a different card.',
+        },
+        { status: 402, headers: corsHeaders }
+      );
     }
 
     // Calculate dates
@@ -442,7 +485,8 @@ export async function POST(request: NextRequest) {
         
         try {
           // Try using RPC function first (bypasses PostgREST UPDATE issues)
-          const { data: rpcData, error: rpcError } = await supabase.rpc('update_user_subscription_by_id', {
+          // Service client: EXECUTE on this function is service_role only.
+          const { data: rpcData, error: rpcError } = await createServiceClient().rpc('update_user_subscription_by_id', {
             subscription_id: existing.id,
             p_tier: subscriptionData.tier,
             p_status: subscriptionData.status,

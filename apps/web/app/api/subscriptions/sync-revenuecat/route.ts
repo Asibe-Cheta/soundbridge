@@ -16,7 +16,7 @@ import {
   type SubscriptionTier,
 } from '@/src/lib/subscription-plan-email';
 import {
-  hasManualPermanentSubscriptionGrant,
+  hasRecordedManualGrant,
   resolveRevenueCatSubscriptionTier,
   shouldPreserveGrantOnRevenueCatSync,
 } from '@/src/lib/revenuecat-entitlements';
@@ -80,10 +80,13 @@ export async function POST(request: NextRequest) {
 
     const previousTier = normalizeTier(profile?.subscription_tier ?? 'free');
 
-    if (await hasManualPermanentSubscriptionGrant(service, user.id)) {
-      console.log('[sync-revenuecat] Skipping overwrite for manual permanent subscription grant:', user.id);
+    // Only a grant recorded outside the profile (institutional_access, partner,
+    // early adopter with a future end) is protected. "active + no end date" on
+    // its own is not: any account could give itself that shape.
+    if (await hasRecordedManualGrant(service, user.id)) {
+      console.log('[sync-revenuecat] Skipping overwrite for recorded manual grant:', user.id);
       return NextResponse.json(
-        { success: true, tier: previousTier, skipped: 'manual_permanent_grant' },
+        { success: true, tier: previousTier, skipped: 'recorded_manual_grant' },
         { status: 200, headers: CORS_HEADERS }
       );
     }

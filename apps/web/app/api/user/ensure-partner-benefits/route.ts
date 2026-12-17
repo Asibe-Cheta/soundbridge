@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseRouteClient } from '@/src/lib/api-auth';
 import { createServiceClient } from '@/src/lib/supabase';
-import { applyPendingPartnerRegistrations } from '@/src/lib/partner-referrals';
+import { applyPendingPartnerRegistrations, claimFirstInstitutionalGrant } from '@/src/lib/partner-referrals';
 
 /**
  * Self-healing safety net for partner benefits, called from AuthContext on
@@ -20,6 +20,12 @@ import { applyPendingPartnerRegistrations } from '@/src/lib/partner-referrals';
  *     from it — covers Sound Academy / Abbey Road too, not just
  *     email-registration partners, in case something else (e.g. a real
  *     subscription sync) overwrote the profile fields afterward.
+ *  3. First institutional grant (Sound Academy, Abbey Road, …) for a user who
+ *     signed up through an allowlisted institution in the last 24h and has
+ *     no grant yet. This replaces the browser calling
+ *     grant_institutional_access() directly (now service_role only). Mobile
+ *     already posts { institution } here from its signup screens; the value
+ *     must match the source stamped on the user's auth metadata.
  */
 export async function POST(request: NextRequest) {
   const { user, error: authError } = await getSupabaseRouteClient(request, true);
@@ -29,8 +35,13 @@ export async function POST(request: NextRequest) {
 
   const supabase = createServiceClient();
   let changed = false;
+  const body = (await request.json().catch(() => ({}))) as { institution?: unknown };
+  const requestedInstitution = typeof body.institution === 'string' ? body.institution : null;
 
   try {
+    const claim = await claimFirstInstitutionalGrant(supabase, user, requestedInstitution);
+    if (claim.granted) changed = true;
+
     const { data: pendingBefore } = await supabase
       .from('partner_registrations')
       .select('id')
