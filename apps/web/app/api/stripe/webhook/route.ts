@@ -27,6 +27,7 @@ import {
 import { markEarlyAdopterConverted } from '@/src/lib/early-adopter-conversion';
 import { recordReferralConversion } from '@/src/lib/partner-referrals';
 import { hasManualPermanentSubscriptionGrant } from '@/src/lib/revenuecat-entitlements';
+import { activateOnboardingSubscriptionAfterPayment } from '@/src/lib/onboarding-subscription-payment';
 
 export async function POST(request: NextRequest) {
   const body = await request.text();
@@ -630,12 +631,23 @@ async function handlePaymentSucceeded(
       .eq('stripe_subscription_id', subscriptionId)
       .single();
 
-    if (!existingSub) {
-      console.error('[webhook] Subscription not found in database:', subscriptionId);
-      return;
+    let userId: string;
+    if (existingSub) {
+      userId = existingSub.user_id;
+    } else {
+      // /api/onboarding/upgrade-pro no longer writes anything until payment
+      // succeeds. If this paid invoice belongs to one of its subscriptions,
+      // grant Pro now (Stripe-signed event, subscription status re-checked).
+      const activatedUserId = stripe
+        ? await activateOnboardingSubscriptionAfterPayment(stripe, supabase as any, subscriptionId)
+        : null;
+      if (!activatedUserId) {
+        console.error('[webhook] Subscription not found in database:', subscriptionId);
+        return;
+      }
+      console.log('[webhook] Onboarding subscription activated after payment:', subscriptionId, activatedUserId);
+      userId = activatedUserId;
     }
-
-    const userId = existingSub.user_id;
 
     if (invoice.period_end) {
       const renewalDate = new Date(invoice.period_end * 1000);

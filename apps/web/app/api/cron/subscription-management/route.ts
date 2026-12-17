@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { isExpiredGrantToDowngrade, needsUploadCounterReset } from '@/src/lib/subscription-grant-expiry';
 
 /**
  * Cron job for subscription management tasks
  * Should be called daily (e.g., via Vercel Cron, GitHub Actions, or external cron service)
  *
  * Tasks:
- * 1. Reset monthly upload counters for Premium users (on renewal date)
- * 2. Check for expired subscriptions and revert to free
+ * 1. Expire paid tiers whose end date has passed (runs FIRST; see subscription-grant-expiry.ts)
+ * 2. Reset monthly upload counters (keyed on upload_period_start; never moves renewal dates)
  * 3. Reset monthly featured counter (1st of each month)
  * 4. Featured artist rotation (select new users to feature)
  */
@@ -43,11 +44,12 @@ export async function GET(request: NextRequest) {
       newFeaturedUsers: 0,
     };
 
-    // Task 1: Reset monthly upload counters for Premium users
-    results.uploadCountersReset = await resetMonthlyUploadCounters(supabase);
-
-    // Task 2: Check for expired subscriptions
+    // Task 1: Expire grants whose end date has passed (before anything else
+    // touches dates).
     results.subscriptionsExpired = await expireSubscriptions(supabase);
+
+    // Task 2: Reset monthly upload counters (does not move renewal dates)
+    results.uploadCountersReset = await resetMonthlyUploadCounters(supabase);
 
     // Task 3: Reset monthly featured counter (if it's the 1st of the month)
     const today = new Date();
@@ -76,46 +78,38 @@ export async function GET(request: NextRequest) {
 }
 
 /**
- * Reset monthly upload counters for Premium users whose renewal date has passed
+ * Reset monthly upload counters for paid users, once a month per user, keyed
+ * on upload_period_start. Never touches subscription_renewal_date.
  */
 async function resetMonthlyUploadCounters(supabase: any): Promise<number> {
   console.log('🔄 CRON: Resetting monthly upload counters...');
+  const now = new Date();
 
-  const { data: usersToReset, error: fetchError } = await supabase
+  const { data: rows, error: fetchError } = await supabase
     .from('profiles')
-    .select('id, subscription_renewal_date')
-    .eq('subscription_tier', 'premium')
-    .eq('subscription_status', 'active')
-    .lte('subscription_renewal_date', new Date().toISOString());
+    .select('id, upload_period_start')
+    .in('subscription_tier', ['premium', 'unlimited']);
 
   if (fetchError) {
     console.error('❌ Error fetching users to reset:', fetchError);
     return 0;
   }
 
-  if (!usersToReset || usersToReset.length === 0) {
+  const usersToReset = (rows ?? []).filter((r: { upload_period_start?: string | null }) =>
+    needsUploadCounterReset(r.upload_period_start, now),
+  );
+  if (usersToReset.length === 0) {
     console.log('ℹ️ No users need upload counter reset');
     return 0;
   }
 
   for (const user of usersToReset) {
-    // Reset uploads and update renewal date
-    const nextRenewalDate = new Date(user.subscription_renewal_date);
-    nextRenewalDate.setMonth(nextRenewalDate.getMonth() + 1);
-
     const { error: updateError } = await supabase
       .from('profiles')
-      .update({
-        uploads_this_period: 0,
-        upload_period_start: new Date().toISOString(),
-        subscription_renewal_date: nextRenewalDate.toISOString(),
-      })
+      .update({ uploads_this_period: 0, upload_period_start: now.toISOString() })
       .eq('id', user.id);
-
     if (updateError) {
       console.error(`❌ Error resetting counter for user ${user.id}:`, updateError);
-    } else {
-      console.log(`✅ Reset upload counter for user ${user.id}`);
     }
   }
 
@@ -123,27 +117,33 @@ async function resetMonthlyUploadCounters(supabase: any): Promise<number> {
 }
 
 /**
- * Expire subscriptions that have passed their renewal date without renewal
+ * Downgrade paid tiers whose end date has passed, regardless of status.
+ * Early adopters, Stripe payers and RevenueCat customers are excluded (their
+ * own cron / signed webhooks own them); rows with no end date are untouched.
  */
 async function expireSubscriptions(supabase: any): Promise<number> {
   console.log('⏰ CRON: Checking for expired subscriptions...');
+  const now = new Date();
 
-  const { data: usersToExpire, error: fetchError } = await supabase
+  const { data: rows, error: fetchError } = await supabase
     .from('profiles')
-    .select('id, subscription_tier, custom_username')
-    .in('subscription_status', ['active', 'cancelled', 'past_due'])
-    .lte('subscription_renewal_date', new Date().toISOString());
+    .select(
+      'id, subscription_tier, subscription_period_end, subscription_renewal_date, early_adopter, stripe_subscription_id, revenuecat_customer_id',
+    )
+    .in('subscription_tier', ['premium', 'unlimited', 'pro', 'enterprise']);
 
   if (fetchError) {
     console.error('❌ Error fetching users to expire:', fetchError);
     return 0;
   }
 
-  if (!usersToExpire || usersToExpire.length === 0) {
+  const usersToExpire = (rows ?? []).filter((r: any) => isExpiredGrantToDowngrade(r, now));
+  if (usersToExpire.length === 0) {
     console.log('ℹ️ No subscriptions to expire');
     return 0;
   }
 
+  let expired = 0;
   for (const user of usersToExpire) {
     const { error: updateError } = await supabase
       .from('profiles')
@@ -152,18 +152,19 @@ async function expireSubscriptions(supabase: any): Promise<number> {
         subscription_status: 'expired',
         subscription_period: null,
         custom_username: null, // Remove custom URL
+        updated_at: now.toISOString(),
       })
       .eq('id', user.id);
 
     if (updateError) {
       console.error(`❌ Error expiring subscription for user ${user.id}:`, updateError);
     } else {
-      console.log(`✅ Expired subscription for user ${user.id}, reverted to free`);
-      // TODO: Send expiration notification email
+      expired++;
+      console.log(`✅ Expired grant for user ${user.id}, reverted to free`);
     }
   }
 
-  return usersToExpire.length;
+  return expired;
 }
 
 /**

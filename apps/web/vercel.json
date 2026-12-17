@@ -53,6 +53,14 @@
     {
       "path": "/api/cron/refresh-fx-rates",
       "schedule": "0 1 * * *"
+    },
+    {
+      "path": "/api/cron/subscription-management",
+      "schedule": "30 0 * * *"
+    },
+    {
+      "path": "/api/cron/institutional-access-expiry",
+      "schedule": "0 1 * * *"
     }
   ]
 }

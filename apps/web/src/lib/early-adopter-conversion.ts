@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { sendExpoPush } from '@/src/lib/push-notifications';
+import { revenueCatSubscriberHasActivePremiumOrUnlimited } from '@/src/lib/revenuecat-entitlements';
 
 const PUSH_DATA = { type: 'early_adopter_expiry', screen: 'Upgrade' } as const;
 const PUSH_CHANNEL = 'default';
@@ -12,6 +13,7 @@ type ProfileRow = {
   subscription_status?: string | null;
   subscription_period_end?: string | null;
   stripe_subscription_id?: string | null;
+  revenuecat_customer_id?: string | null;
 };
 
 /** Grant end date (canonical column: profiles.subscription_period_end, set by migration backfill). */
@@ -28,7 +30,7 @@ async function fetchEarlyAdopterProfiles(supabase: SupabaseClient): Promise<Prof
   const { data, error } = await supabase
     .from('profiles')
     .select(
-      'id, expo_push_token, display_name, subscription_tier, subscription_status, subscription_period_end, stripe_subscription_id',
+      'id, expo_push_token, display_name, subscription_tier, subscription_status, subscription_period_end, stripe_subscription_id, revenuecat_customer_id',
     )
     .eq('early_adopter', true);
 
@@ -39,6 +41,33 @@ async function fetchEarlyAdopterProfiles(supabase: SupabaseClient): Promise<Prof
 function hasActivePaidSubscriptionStatus(status: string | null | undefined): boolean {
   const s = (status ?? '').toLowerCase();
   return s === 'active' || s === 'trialing';
+}
+
+/**
+ * Should an early-adopter grant whose end date has passed be downgraded?
+ * The profile's own subscription_status is deliberately ignored: the waitlist
+ * grant script set it to 'active', which used to make every expired grant
+ * look like a paying subscriber and skip the downgrade forever.
+ * Only real payment evidence keeps access:
+ *  - a Stripe subscription whose user_subscriptions status is active/trialing
+ *  - a RevenueCat customer that RevenueCat reports as active, or that we could
+ *    not verify (never downgrade a possible payer on an API failure)
+ */
+export function shouldDowngradeExpiredEarlyAdopterGrant(input: {
+  tier: string | null | undefined;
+  endsAt: Date | null;
+  now: Date;
+  hasStripeSubscription: boolean;
+  stripeLegacyStatus?: string | null;
+  hasRevenueCatCustomer: boolean;
+  revenueCatActive?: boolean | null;
+}): boolean {
+  const tier = String(input.tier ?? 'free').toLowerCase();
+  if (!['premium', 'unlimited', 'pro', 'enterprise'].includes(tier)) return false;
+  if (!input.endsAt || input.endsAt > input.now) return false;
+  if (input.hasStripeSubscription && hasActivePaidSubscriptionStatus(input.stripeLegacyStatus)) return false;
+  if (input.hasRevenueCatCustomer && input.revenueCatActive !== false) return false;
+  return true;
 }
 
 async function sendEarlyAdopterPush(
@@ -65,8 +94,15 @@ export async function markEarlyAdopterConverted(
 ): Promise<void> {
   const [{ data: profile }, { data: existing }] = await Promise.all([
     supabase.from('profiles').select('early_adopter').eq('id', userId).maybeSingle(),
-    supabase.from('early_adopter_conversion').select('user_id').eq('user_id', userId).maybeSingle(),
+    supabase
+      .from('early_adopter_conversion')
+      .select('user_id, converted_to_paid')
+      .eq('user_id', userId)
+      .maybeSingle(),
   ]);
+
+  // Idempotent: renewals and duplicate webhook deliveries keep the first converted_at.
+  if (existing?.converted_to_paid === true) return;
 
   const isEarlyAdopter =
     profile?.early_adopter === true ||
@@ -160,7 +196,6 @@ export async function runEarlyAdopterPremiumExpiryJob(
     return result;
   }
 
-  const paidTiers = new Set(['premium', 'unlimited', 'pro', 'enterprise']);
 
   // Stage 1: 7 days before expiry
   for (const row of cohort) {
@@ -202,27 +237,54 @@ export async function runEarlyAdopterPremiumExpiryJob(
     }
   }
 
-  // Stage 3: downgrade on expiry (skip active Stripe / profile status)
+  // Stage 3: downgrade on expiry. Profile status is ignored (see
+  // shouldDowngradeExpiredEarlyAdopterGrant); only real payment evidence keeps access.
   for (const row of cohort) {
-    const tier = (row.subscription_tier ?? 'free').toLowerCase();
-    if (!paidTiers.has(tier)) continue;
     const endsAt = earlyAdopterGrantEndsAt(row);
-    if (!endsAt || endsAt > now) continue;
-    if (hasActivePaidSubscriptionStatus(row.subscription_status)) continue;
+    // Cheap pre-check before any lookups.
+    if (
+      !shouldDowngradeExpiredEarlyAdopterGrant({
+        tier: row.subscription_tier,
+        endsAt,
+        now,
+        hasStripeSubscription: false,
+        hasRevenueCatCustomer: false,
+      })
+    ) {
+      continue;
+    }
 
+    let stripeLegacyStatus: string | null = null;
     if (row.stripe_subscription_id) {
       const { data: legacySub } = await supabase
         .from('user_subscriptions')
         .select('status')
         .eq('stripe_subscription_id', row.stripe_subscription_id)
         .maybeSingle();
-      const legacyStatus = (legacySub as { status?: string } | null)?.status;
-      if (hasActivePaidSubscriptionStatus(legacyStatus)) continue;
+      stripeLegacyStatus = (legacySub as { status?: string } | null)?.status ?? null;
+    }
+
+    const revenueCatActive = row.revenuecat_customer_id
+      ? await revenueCatSubscriberHasActivePremiumOrUnlimited(row.id)
+      : null;
+
+    if (
+      !shouldDowngradeExpiredEarlyAdopterGrant({
+        tier: row.subscription_tier,
+        endsAt,
+        now,
+        hasStripeSubscription: Boolean(row.stripe_subscription_id),
+        stripeLegacyStatus,
+        hasRevenueCatCustomer: Boolean(row.revenuecat_customer_id),
+        revenueCatActive,
+      })
+    ) {
+      continue;
     }
 
     const { error: updateErr } = await supabase
       .from('profiles')
-      .update({ subscription_tier: 'free' })
+      .update({ subscription_tier: 'free', subscription_status: 'expired', updated_at: new Date().toISOString() })
       .eq('id', row.id);
 
     if (updateErr) {

@@ -4,7 +4,8 @@ import { SubscriptionEmailService } from '@/src/services/SubscriptionEmailServic
 
 function isAuthorizedCron(request: NextRequest) {
   const secret = process.env.CRON_SECRET;
-  if (!secret) return true;
+  // Fail closed: an unset secret must not open this downgrade job to anyone.
+  if (!secret) return false;
   return (
     request.headers.get('authorization') === `Bearer ${secret}` ||
     request.nextUrl.searchParams.get('secret') === secret ||

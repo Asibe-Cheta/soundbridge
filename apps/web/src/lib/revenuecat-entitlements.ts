@@ -131,32 +131,117 @@ function normalizeTier(value: string | null | undefined): 'free' | 'premium' | '
   return 'free';
 }
 
+/**
+ * A free grant that was deliberately recorded somewhere other than the
+ * profile's own tier columns, so RevenueCat/Stripe events must not erase it:
+ *  - an active, unexpired institutional_access row (Sound Academy, partners…)
+ *  - an early adopter whose grant end date is still in the future
+ *  - a partner (partners table) whose grant has no end date or a future one
+ *
+ * "status active + no end date" on its own is NOT a recorded grant: any
+ * account could produce that shape by editing its own profile, and treating
+ * it as permanent made those accounts impossible to downgrade.
+ */
+export type RecordedGrantInput = {
+  tier: string | null | undefined;
+  periodEnd: string | null | undefined;
+  earlyAdopter: boolean | null | undefined;
+  isPartner: boolean;
+  activeInstitutionalExpiries: (string | null | undefined)[];
+};
+
+export function isRecordedManualGrant(input: RecordedGrantInput, now: Date = new Date()): boolean {
+  const tier = normalizeTier(input.tier);
+  if (tier !== 'premium' && tier !== 'unlimited') return false;
+
+  const nowMs = now.getTime();
+  const inFuture = (v: string | null | undefined) => {
+    if (!v) return false;
+    const t = new Date(v).getTime();
+    return Number.isFinite(t) && t > nowMs;
+  };
+
+  if (input.activeInstitutionalExpiries.some(inFuture)) return true;
+  if (input.earlyAdopter === true && inFuture(input.periodEnd)) return true;
+  if (input.isPartner && (!input.periodEnd || inFuture(input.periodEnd))) return true;
+  return false;
+}
+
+export async function hasRecordedManualGrant(
+  supabase: SupabaseClient,
+  userId: string,
+  now: Date = new Date(),
+): Promise<boolean> {
+  const [{ data: profile }, { data: partner }, { data: institutional }] = await Promise.all([
+    supabase
+      .from('profiles')
+      .select('subscription_tier, subscription_period_end, early_adopter')
+      .eq('id', userId)
+      .maybeSingle(),
+    supabase.from('partners').select('id').eq('user_id', userId).maybeSingle(),
+    supabase
+      .from('institutional_access')
+      .select('expires_at')
+      .eq('user_id', userId)
+      .eq('is_active', true),
+  ]);
+  if (!profile) return false;
+  return isRecordedManualGrant(
+    {
+      tier: profile.subscription_tier as string | null,
+      periodEnd: profile.subscription_period_end as string | null,
+      earlyAdopter: profile.early_adopter as boolean | null,
+      isPartner: Boolean(partner),
+      activeInstitutionalExpiries: (institutional ?? []).map((r) => r.expires_at as string | null),
+    },
+    now,
+  );
+}
+
+/**
+ * Pure decision for a verified RevenueCat expiry: should we leave the tier alone?
+ *  - RevenueCat still shows a paid entitlement            -> skip (keep access)
+ *  - a recorded manual grant is still running             -> skip (keep the grant)
+ *  - RevenueCat says nothing is active                    -> downgrade
+ *  - RevenueCat unreachable: keep access only while a known
+ *    end date is still in the future; no end date at all  -> downgrade
+ */
+export function decideSkipRevenueCatDowngrade(
+  input: {
+    revenueCatActive: boolean | null;
+    recordedGrant: boolean;
+    periodEnd: string | null | undefined;
+  },
+  now: Date = new Date(),
+): boolean {
+  if (input.revenueCatActive === true) return true;
+  if (input.recordedGrant) return true;
+  if (input.revenueCatActive === false) return false;
+  if (!input.periodEnd) return false;
+  const t = new Date(input.periodEnd).getTime();
+  return Number.isFinite(t) && t > now.getTime();
+}
+
 export async function shouldSkipRevenueCatDowngradeToFree(
   supabase: SupabaseClient,
   appUserId: string
 ): Promise<boolean> {
   const rc = await revenueCatSubscriberHasActivePremiumOrUnlimited(appUserId);
   if (rc === true) return true;
-  if (rc === false) return false;
+
+  const recordedGrant = await hasRecordedManualGrant(supabase, appUserId);
 
   const { data: profile } = await supabase
     .from('profiles')
-    .select('subscription_tier, subscription_status, subscription_period_end, subscription_renewal_date')
+    .select('subscription_period_end, subscription_renewal_date')
     .eq('id', appUserId)
     .maybeSingle();
 
-  if (!profile) return false;
-
-  const tier = normalizeTier(profile.subscription_tier as string);
-  if (tier !== 'premium' && tier !== 'unlimited') return false;
-
-  const status = String(profile.subscription_status || '').toLowerCase();
-  if (status !== 'active') return false;
-
-  const endRaw = profile.subscription_period_end ?? profile.subscription_renewal_date;
-  if (!endRaw) return true;
-
-  return new Date(String(endRaw)).getTime() > Date.now();
+  return decideSkipRevenueCatDowngrade({
+    revenueCatActive: rc,
+    recordedGrant,
+    periodEnd: (profile?.subscription_period_end ?? profile?.subscription_renewal_date ?? null) as string | null,
+  });
 }
 
 const PREMIUM_LOOKUP_KEYS = new Set(['premium_features', 'premium', 'pro']);

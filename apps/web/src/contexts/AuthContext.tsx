@@ -3,7 +3,6 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { createClient } from '@/src/lib/supabase-browser';
-import { ensureSoundAcademyPremiumAccess } from '@/src/lib/partner-referrals';
 import { fetchWithSupabaseAuth } from '@/src/lib/fetch-with-supabase-auth';
 
 export const INSTITUTIONAL_ACCESS_GRANTED_EVENT = 'soundbridge:institutional-access-granted';
@@ -56,31 +55,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null);
 
   const [supabase] = useState(() => createClient());
-  const soundAcademyGrantInflight = useRef<string | null>(null);
   const partnerBenefitsCheckInflight = useRef<string | null>(null);
 
-  const scheduleSoundAcademyPremiumGrant = (authUser: User) => {
-    if (!supabase) return;
-    if (soundAcademyGrantInflight.current === authUser.id) return;
-    soundAcademyGrantInflight.current = authUser.id;
-
-    void ensureSoundAcademyPremiumAccess(supabase, authUser)
-      .then((granted) => {
-        if (granted && typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent(INSTITUTIONAL_ACCESS_GRANTED_EVENT));
-        }
-      })
-      .catch((err) => {
-        console.error('[AuthProvider] Sound Academy premium grant failed:', err);
-      })
-      .finally(() => {
-        if (soundAcademyGrantInflight.current === authUser.id) {
-          soundAcademyGrantInflight.current = null;
-        }
-      });
-  };
-
   /**
+   * Institutional (Sound Academy etc.) Premium is granted here server-side too:
+   * the browser no longer calls grant_institutional_access() (service_role only).
+   *
    * Self-healing check for partner_registrations (e.g. Logic Church) and any
    * institutional_access grant that's drifted out of sync with
    * profiles.subscription_tier/status. Goes through a server route (not a
@@ -148,7 +128,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         event === 'INITIAL_SESSION' ||
         event === 'TOKEN_REFRESHED'
       ) {
-        scheduleSoundAcademyPremiumGrant(nextSession.user);
         scheduleEnsurePartnerBenefits(nextSession.user);
       }
     });
@@ -183,7 +162,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           authDebug('AuthProvider: Session from getSession:', s.user?.email);
           setSession(s);
           setUser(s.user);
-          scheduleSoundAcademyPremiumGrant(s.user);
           scheduleEnsurePartnerBenefits(s.user);
         } else {
           const currentPath =
@@ -309,7 +287,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(data.user);
         setLoading(false);
         setError(null);
-        scheduleSoundAcademyPremiumGrant(data.user);
         scheduleEnsurePartnerBenefits(data.user);
       }
 

@@ -484,50 +484,62 @@ export async function processPartnerAttributionForAuthUser(
 }
 
 /**
- * On sign-in / session load: grant institutional Premium if metadata matches
- * and profile is still free. Idempotent RPC; does not re-send welcome email.
+ * Server-side only. Validates an institutional Premium claim:
+ *  - the institution must be on the INSTITUTIONAL_SOURCES allowlist
+ *  - it must be the source recorded on the user's own auth metadata at signup
+ *  - if the client names an institution, it must match that source
+ * Returns the institution to grant, or a reason it was refused.
  */
-export async function ensureInstitutionalPremiumAccess(
-  supabase: SupabaseClient,
-  user: Pick<User, 'id' | 'user_metadata'>,
-): Promise<boolean> {
-  const source = getSignupSourceFromMetadata(user.user_metadata as Record<string, unknown>);
-  if (!isInstitutionalSource(source)) return false;
-
-  const { data: profile, error: profileError } = await supabase
-    .from('profiles')
-    .select('subscription_tier')
-    .eq('id', user.id)
-    .maybeSingle();
-
-  if (profileError) {
-    console.error('[partner-referrals] profile tier lookup failed:', profileError.message);
-    return false;
-  }
-
-  const tier = normalizeText(profile?.subscription_tier);
-  if (tier && tier !== 'free') return false;
-
-  const { error } = await supabase.rpc('grant_institutional_access', {
-    p_user_id: user.id,
-    p_institution: source,
-    p_access_tier: 'premium',
-  });
-
-  if (error) {
-    console.error('[partner-referrals] ensureInstitutionalPremiumAccess failed:', error.message);
-    return false;
-  }
-
-  return true;
+export function resolveInstitutionalClaim(input: {
+  metadataSource: string | null | undefined;
+  requestedInstitution?: string | null;
+}): { institution: string } | { refused: 'not_allowlisted' | 'institution_mismatch' } {
+  const source = normalizeText(input.metadataSource);
+  const requested = normalizeText(input.requestedInstitution ?? null);
+  if (!isInstitutionalSource(source)) return { refused: 'not_allowlisted' };
+  if (requested && requested !== source) return { refused: 'institution_mismatch' };
+  return { institution: source };
 }
 
-/** @deprecated Use ensureInstitutionalPremiumAccess */
-export async function ensureSoundAcademyPremiumAccess(
-  supabase: SupabaseClient,
-  user: Pick<User, 'id' | 'user_metadata'>,
-): Promise<boolean> {
-  return ensureInstitutionalPremiumAccess(supabase, user);
+/**
+ * First institutional Premium grant for a just-signed-up user, performed with
+ * the SERVICE client (grant_institutional_access is service_role only).
+ * Replaces the old browser-side ensureInstitutionalPremiumAccess(), which
+ * called the RPC with the user's own client and re-granted a fresh year on
+ * every login with no time window.
+ */
+export async function claimFirstInstitutionalGrant(
+  service: SupabaseClient,
+  user: Pick<User, 'id' | 'email' | 'user_metadata' | 'created_at'>,
+  requestedInstitution?: string | null,
+): Promise<{ granted: boolean; reason?: string }> {
+  const claim = resolveInstitutionalClaim({
+    metadataSource: getSignupSourceFromMetadata(user.user_metadata as Record<string, unknown>),
+    requestedInstitution,
+  });
+  if ('refused' in claim) return { granted: false, reason: claim.refused };
+
+  const eligible = await isEligibleForFirstInstitutionalGrant(service, user.id, claim.institution, user.created_at);
+  if (!eligible) return { granted: false, reason: 'not_eligible' };
+
+  const { error } = await service.rpc('grant_institutional_access', {
+    p_user_id: user.id,
+    p_institution: claim.institution,
+    p_access_tier: 'premium',
+  });
+  if (error) {
+    console.error('[partner-referrals] claimFirstInstitutionalGrant failed:', error.message);
+    return { granted: false, reason: 'grant_failed' };
+  }
+
+  const { data } = await service
+    .from('institutional_access')
+    .select('expires_at')
+    .eq('user_id', user.id)
+    .eq('institution', claim.institution)
+    .maybeSingle();
+  await sendInstitutionalWelcomeEmail(claim.institution, user.email, data?.expires_at ?? null);
+  return { granted: true };
 }
 
 export async function recordReferralConversion(
