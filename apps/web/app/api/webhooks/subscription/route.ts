@@ -8,7 +8,7 @@ import {
   isStaleRevenueCatActivation,
 } from '@/src/lib/revenuecat-profile-transitions';
 import {
-  getLegacySubscriptionWebhookRevenueCatSecret,
+  getRevenueCatWebhookSecret,
   isRevenueCatWebhookAuthorized,
 } from '@/src/lib/revenuecat-webhook-auth';
 import { markEarlyAdopterConverted } from '@/src/lib/early-adopter-conversion';
@@ -84,13 +84,14 @@ export async function POST(request: NextRequest) {
       return response;
     }
 
-    // Legacy RevenueCat branch: the secret is REQUIRED (fail closed). Requests
+    // Legacy RevenueCat branch: the secret is REQUIRED (fail closed). Same variable
+  // (REVENUECAT_WEBHOOK_AUTHORIZATION) as /api/webhooks/revenuecat. Requests
     // with no Authorization header are no longer accepted as RevenueCat events.
     // The canonical RevenueCat endpoint is /api/webhooks/revenuecat; this branch
     // stays only until the RevenueCat dashboard is confirmed to point there.
-    if (!isRevenueCatWebhookAuthorized(authHeader, getLegacySubscriptionWebhookRevenueCatSecret())) {
-      if (authHeader && !getLegacySubscriptionWebhookRevenueCatSecret()) {
-        console.error('❌ REVENUECAT_WEBHOOK_SECRET / REVENUECAT_WEBHOOK_AUTHORIZATION not set; rejecting');
+    if (!isRevenueCatWebhookAuthorized(authHeader, getRevenueCatWebhookSecret())) {
+      if (authHeader && !getRevenueCatWebhookSecret()) {
+        console.error('❌ REVENUECAT_WEBHOOK_AUTHORIZATION not set; rejecting');
       }
       return NextResponse.json(
         { error: authHeader ? 'Unauthorized' : 'Missing Stripe signature or Authorization header' },

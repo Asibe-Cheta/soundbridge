@@ -24,22 +24,13 @@ export function isRevenueCatWebhookAuthorized(
   return timingSafeEqual(a, b);
 }
 
-/** The secret for /api/webhooks/revenuecat. */
+/**
+ * The one RevenueCat webhook secret, used by BOTH /api/webhooks/revenuecat and the
+ * legacy RevenueCat branch of /api/webhooks/subscription, so the two can't disagree.
+ * REVENUECAT_WEBHOOK_SECRET is deliberately no longer read.
+ */
 export function getRevenueCatWebhookSecret(): string | null {
   return process.env.REVENUECAT_WEBHOOK_AUTHORIZATION?.trim() || null;
-}
-
-/**
- * The secret for the legacy RevenueCat branch of /api/webhooks/subscription.
- * Historically that route read REVENUECAT_WEBHOOK_SECRET; accept either name so
- * one value works for both endpoints during the switch-over.
- */
-export function getLegacySubscriptionWebhookRevenueCatSecret(): string | null {
-  return (
-    process.env.REVENUECAT_WEBHOOK_SECRET?.trim() ||
-    process.env.REVENUECAT_WEBHOOK_AUTHORIZATION?.trim() ||
-    null
-  );
 }
 
 function stripBearer(value: string | null | undefined): string {

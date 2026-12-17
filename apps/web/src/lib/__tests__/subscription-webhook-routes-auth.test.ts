@@ -45,7 +45,7 @@ test('/api/webhooks/revenuecat: 401 on missing or wrong header when the secret i
 });
 
 test('/api/webhooks/subscription: a RevenueCat-shaped body with NO Authorization header is rejected', async () => {
-  process.env.REVENUECAT_WEBHOOK_SECRET = 'rc-secret';
+  process.env.REVENUECAT_WEBHOOK_AUTHORIZATION = 'rc-secret';
   const { POST } = await import('../../../app/api/webhooks/subscription/route');
   const res = await POST(req('https://x.test/api/webhooks/subscription'));
   assert.equal(res.status, 401);
@@ -60,8 +60,34 @@ test('/api/webhooks/subscription: RevenueCat branch fails closed when no secret 
 });
 
 test('/api/webhooks/subscription: wrong RevenueCat secret is rejected', async () => {
-  process.env.REVENUECAT_WEBHOOK_SECRET = 'rc-secret';
+  process.env.REVENUECAT_WEBHOOK_AUTHORIZATION = 'rc-secret';
   const { POST } = await import('../../../app/api/webhooks/subscription/route');
   const res = await POST(req('https://x.test/api/webhooks/subscription', { authorization: 'Bearer wrong' }));
   assert.equal(res.status, 401);
+});
+
+test('/api/webhooks/subscription: REVENUECAT_WEBHOOK_SECRET is no longer read', async () => {
+  delete process.env.REVENUECAT_WEBHOOK_AUTHORIZATION;
+  process.env.REVENUECAT_WEBHOOK_SECRET = 'old-secret';
+  const { POST } = await import('../../../app/api/webhooks/subscription/route');
+  const res = await POST(req('https://x.test/api/webhooks/subscription', { authorization: 'Bearer old-secret' }));
+  assert.equal(res.status, 401);
+  delete process.env.REVENUECAT_WEBHOOK_SECRET;
+});
+
+test('both endpoints accept the same REVENUECAT_WEBHOOK_AUTHORIZATION value', async () => {
+  process.env.REVENUECAT_WEBHOOK_AUTHORIZATION = 'shared-secret';
+  process.env.REVENUECAT_WEBHOOK_SECRET = 'a-different-old-value';
+  // A TEST event is ignored by both handlers before any database access.
+  const testEvent = JSON.stringify({ event: { type: 'TEST', app_user_id: '00000000-0000-0000-0000-000000000000' } });
+  const mk = (url: string, auth: string) =>
+    new NextRequest(url, { method: 'POST', headers: { 'content-type': 'application/json', authorization: auth }, body: testEvent });
+  const rc = await import('../../../app/api/webhooks/revenuecat/route');
+  const legacy = await import('../../../app/api/webhooks/subscription/route');
+  for (const auth of ['shared-secret', 'Bearer shared-secret']) {
+    assert.equal((await rc.POST(mk('https://x.test/api/webhooks/revenuecat', auth))).status, 200);
+    assert.equal((await legacy.POST(mk('https://x.test/api/webhooks/subscription', auth))).status, 200);
+  }
+  assert.equal((await legacy.POST(mk('https://x.test/api/webhooks/subscription', 'Bearer a-different-old-value'))).status, 401);
+  delete process.env.REVENUECAT_WEBHOOK_SECRET;
 });
