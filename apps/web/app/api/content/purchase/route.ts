@@ -4,9 +4,13 @@ import { createClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
 import { stripe } from '@/src/lib/stripe';
 import { addStripePaymentIntentIdToMetadata } from '@/src/lib/stripe-payment-intent-metadata';
-import { SendGridService } from '@/src/lib/sendgrid-service';
-import { CREATOR_SHARE_DECIMAL, PLATFORM_FEE_DECIMAL, PLATFORM_FEE_PERCENT } from '@/src/lib/platform-fees';
-import { finalizeContentPurchaseFromPaymentIntent } from '@/src/lib/content-purchase-finalize';
+import { PLATFORM_FEE_DECIMAL, PLATFORM_FEE_PERCENT } from '@/src/lib/platform-fees';
+import {
+  finalizeContentPurchaseFromPaymentIntent,
+  finalizeResultFor,
+  type FinalizeResult,
+} from '@/src/lib/content-purchase-finalize';
+import { contentSaleFromPaymentIntent, recordContentSale } from '@/src/lib/content-sale';
 import { createServiceClient } from '@/src/lib/supabase';
 
 const corsHeaders = {
@@ -96,7 +100,7 @@ export async function POST(request: NextRequest) {
           { status: 500, headers: corsHeaders }
         );
       }
-      const pi = await stripe.paymentIntents.retrieve(body.payment_intent_id);
+      const pi = await stripe.paymentIntents.retrieve(body.payment_intent_id, { expand: ['latest_charge'] });
       if (pi.status !== 'succeeded') {
         return NextResponse.json(
           { success: false, message: 'Payment not completed' },
@@ -247,7 +251,6 @@ export async function POST(request: NextRequest) {
     }
 
     const stripeChargeType = content_type === 'album' ? 'album_sale' : 'audio_sale';
-    const platformRevenueChargeType = content_type === 'album' ? 'album_sale' : 'audio_sale';
 
     // Validate price range
     if (price < 0.99 || price > 50.00) {
@@ -258,8 +261,6 @@ export async function POST(request: NextRequest) {
     }
 
     // 15% platform / 85% creator (MOBILE_PRICING_MODEL_UPDATE.md)
-    const platformFee = Math.round(price * PLATFORM_FEE_DECIMAL * 100) / 100;
-    const creatorEarnings = Math.round(price * CREATOR_SHARE_DECIMAL * 100) / 100;
     const amountCents = Math.round(price * 100);
     const platformFeeCents = Math.round(amountCents * PLATFORM_FEE_DECIMAL);
 
@@ -318,174 +319,17 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Create purchase record
-    const { data: purchase, error: purchaseError } = await service
-      .from('content_purchases')
-      .insert({
-        user_id: user.id,
-        content_id: content_id,
-        content_type: content_type,
-        price_paid: price,
-        currency: currency,
-        platform_fee: platformFee,
-        creator_earnings: creatorEarnings,
-        transaction_id: paymentIntent.id,
-        status: 'completed',
-      })
-      .select()
-      .single();
-
-    if (purchaseError) {
-      console.error('Error creating purchase record:', purchaseError);
-      // Payment succeeded but record creation failed - refund or handle manually
+    const sale = contentSaleFromPaymentIntent(paymentIntent);
+    const result: FinalizeResult = sale
+      ? finalizeResultFor(await recordContentSale(service, sale, 'card'))
+      : { ok: false, status: 500, message: 'Could not record purchase. Contact support if you were charged.' };
+    if (!('purchase' in result)) {
       return NextResponse.json(
-        { success: false, message: 'Purchase recorded but there was an error. Please contact support.' },
-        { status: 500, headers: corsHeaders }
+        { success: false, message: result.message },
+        { status: result.status, headers: corsHeaders }
       );
     }
-
-    try {
-      const { error: insertPrErr } = await supabase.rpc('insert_platform_revenue', {
-        p_charge_type: platformRevenueChargeType,
-        p_gross_amount: amountCents,
-        p_platform_fee_amount: platformFeeCents,
-        p_platform_fee_percent: PLATFORM_FEE_PERCENT,
-        p_creator_payout_amount: amountCents - platformFeeCents,
-        p_stripe_payment_intent_id: paymentIntent.id,
-        p_reference_id: content_id,
-        p_creator_user_id: creatorId || null,
-        p_currency: currency.toUpperCase(),
-      });
-      if (insertPrErr) {
-        console.error('[content/purchase] insert_platform_revenue:', insertPrErr);
-      }
-    } catch (err) {
-      console.error('[content/purchase] insert_platform_revenue:', err);
-    }
-
-    // Transfer earnings to creator's wallet
-    if (creatorId) {
-      try {
-        const { error: walletError } = await supabase
-          .rpc('add_wallet_transaction', {
-            user_uuid: creatorId,
-            transaction_type: 'content_sale',
-            amount: creatorEarnings,
-            description: `Sale: ${content.title || 'Content'}`,
-            reference_id: paymentIntent.id,
-            metadata: {
-              content_id: content_id,
-              content_type: content_type,
-              buyer_id: user.id,
-              buyer_username: user.user_metadata?.username || user.email,
-              original_price: price,
-              platform_fee: platformFee,
-            },
-            p_currency: currency.toUpperCase(),
-            p_stripe_payment_intent_id: paymentIntent.id,
-          });
-
-        if (walletError) {
-          console.error('Error adding sale to creator wallet:', walletError);
-          // Don't fail - purchase is complete, wallet update can be retried
-        }
-      } catch (walletError) {
-        console.error('Error processing wallet transaction:', walletError);
-      }
-    }
-
-    // Update content sales metrics
-    if (content_type === 'track') {
-      const { data: currentTrack } = await supabase
-        .from('audio_tracks')
-        .select('total_sales_count, total_revenue')
-        .eq('id', content_id)
-        .single();
-
-      const { error: updateError } = await supabase
-        .from('audio_tracks')
-        .update({
-          total_sales_count: (currentTrack?.total_sales_count || 0) + 1,
-          total_revenue: Number(currentTrack?.total_revenue || 0) + price,
-        })
-        .eq('id', content_id);
-
-      if (updateError) {
-        console.error('Error updating sales metrics:', updateError);
-      }
-    } else if (content_type === 'album') {
-      const { data: currentAlbum } = await supabase
-        .from('albums')
-        .select('total_sales_count, total_revenue')
-        .eq('id', content_id)
-        .single();
-
-      const { error: updateAlbumError } = await supabase
-        .from('albums')
-        .update({
-          total_sales_count: (currentAlbum?.total_sales_count || 0) + 1,
-          total_revenue: Number(currentAlbum?.total_revenue || 0) + price,
-        })
-        .eq('id', content_id);
-
-      if (updateAlbumError) {
-        console.error('Error updating album sales metrics:', updateAlbumError);
-      }
-    }
-
-    // Send email notifications (non-blocking)
-    try {
-      // Get buyer email and username
-      const { data: buyerProfile } = await supabase
-        .from('profiles')
-        .select('email, username, display_name')
-        .eq('id', user.id)
-        .single();
-
-      // Get creator email and username
-      if (creatorId) {
-        const { data: creatorProfile } = await supabase
-          .from('profiles')
-          .select('email, username, display_name')
-          .eq('id', creatorId)
-          .single();
-
-        // Send purchase confirmation to buyer
-        if (buyerProfile?.email) {
-          await SendGridService.sendPurchaseConfirmationEmail({
-            to: buyerProfile.email,
-            userName: buyerProfile.display_name || buyerProfile.username || 'User',
-            contentTitle: content.title || 'Content',
-            creatorName: creatorProfile?.display_name || creatorProfile?.username || 'Creator',
-            pricePaid: price,
-            currency: currency,
-            transactionId: paymentIntent.id,
-            purchaseDate: new Date().toLocaleDateString('en-US', {
-              year: 'numeric',
-              month: 'long',
-              day: 'numeric',
-            }),
-            libraryUrl: `${process.env.NEXT_PUBLIC_SITE_URL || 'https://www.soundbridge.live'}/user/purchases`,
-          });
-        }
-
-        // Send sale notification to creator
-        if (creatorProfile?.email) {
-          await SendGridService.sendSaleNotificationEmail({
-            to: creatorProfile.email,
-            creatorName: creatorProfile.display_name || creatorProfile.username || 'Creator',
-            contentTitle: content.title || 'Content',
-            buyerUsername: buyerProfile?.username || 'User',
-            amountEarned: creatorEarnings,
-            currency: currency,
-            analyticsUrl: `${process.env.NEXT_PUBLIC_SITE_URL || 'https://www.soundbridge.live'}/creator/sales`,
-          });
-        }
-      }
-    } catch (emailError) {
-      console.error('Error sending email notifications:', emailError);
-      // Don't fail the purchase if emails fail
-    }
+    const purchase = result.purchase;
 
     return NextResponse.json(
       {
