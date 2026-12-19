@@ -11,11 +11,15 @@ export type FinalizeResult =
 /**
  * Persist purchase / wallet / metrics / emails after a succeeded PaymentIntent
  * (e.g. Stripe Elements + create-intent). Idempotent on transaction_id.
+ *
+ * `service` writes the purchase record: a completed content_purchases row grants ownership,
+ * so signed-in users must not be able to insert one themselves.
  */
 export async function finalizeContentPurchaseFromPaymentIntent(
   supabase: SupabaseClient,
   user: User,
-  paymentIntent: Stripe.PaymentIntent
+  paymentIntent: Stripe.PaymentIntent,
+  service: SupabaseClient
 ): Promise<FinalizeResult> {
   const md = paymentIntent.metadata || {};
   const buyerId = md.buyer_id;
@@ -114,7 +118,7 @@ export async function finalizeContentPurchaseFromPaymentIntent(
   const platformFeeCents = Math.round(amountCents * PLATFORM_FEE_DECIMAL);
   const platformRevenueChargeType = contentType === 'album' ? 'album_sale' : 'audio_sale';
 
-  const { data: purchase, error: purchaseError } = await supabase
+  const { data: purchase, error: purchaseError } = await service
     .from('content_purchases')
     .insert({
       user_id: user.id,

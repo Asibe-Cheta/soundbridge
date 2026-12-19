@@ -7,6 +7,7 @@ import { addStripePaymentIntentIdToMetadata } from '@/src/lib/stripe-payment-int
 import { SendGridService } from '@/src/lib/sendgrid-service';
 import { CREATOR_SHARE_DECIMAL, PLATFORM_FEE_DECIMAL, PLATFORM_FEE_PERCENT } from '@/src/lib/platform-fees';
 import { finalizeContentPurchaseFromPaymentIntent } from '@/src/lib/content-purchase-finalize';
+import { createServiceClient } from '@/src/lib/supabase';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -82,6 +83,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Writes the purchase record. Created before any charge, so a config problem fails first.
+    const service = createServiceClient();
+
     const body = await request.json().catch(() => ({}));
 
     // Stripe Elements flow: PI already confirmed client-side (create-intent + confirmPayment)
@@ -99,7 +103,7 @@ export async function POST(request: NextRequest) {
           { status: 400, headers: corsHeaders }
         );
       }
-      const result = await finalizeContentPurchaseFromPaymentIntent(supabase, user, pi);
+      const result = await finalizeContentPurchaseFromPaymentIntent(supabase, user, pi, service);
       if (!result.ok) {
         return NextResponse.json(
           { success: false, message: result.message },
@@ -315,7 +319,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Create purchase record
-    const { data: purchase, error: purchaseError } = await supabase
+    const { data: purchase, error: purchaseError } = await service
       .from('content_purchases')
       .insert({
         user_id: user.id,

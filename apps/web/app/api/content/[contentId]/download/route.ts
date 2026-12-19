@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import { createClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
+import { createServiceClient } from '@/src/lib/supabase';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -145,12 +146,14 @@ export async function GET(
         .eq('id', purchase.id)
         .single();
 
-      await supabase
+      // Ownership was checked above; users have no write access to this table.
+      await createServiceClient()
         .from('content_purchases')
         .update({
           download_count: (currentPurchase?.download_count || 0) + 1,
         })
-        .eq('id', purchase.id);
+        .eq('id', purchase.id)
+        .eq('user_id', user.id);
     }
 
     // Generate signed URL (1 hour expiration)
