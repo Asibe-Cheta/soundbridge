@@ -197,50 +197,6 @@ export class WalletService {
   }
 
   /**
-   * Add withdrawal method
-   */
-  async addWithdrawalMethod(
-    userId: string,
-    methodType: WithdrawalMethod['method_type'],
-    methodName: string,
-    encryptedDetails: any
-  ): Promise<{ success: boolean; methodId?: string; error?: string }> {
-    try {
-      const { data, error } = await this.supabase
-        .from('wallet_withdrawal_methods')
-        .insert({
-          user_id: userId,
-          method_type: methodType,
-          method_name: methodName,
-          encrypted_details: encryptedDetails,
-          is_verified: false,
-          is_default: false
-        })
-        .select()
-        .single();
-
-      if (error) {
-        console.error('Error adding withdrawal method:', error);
-        return {
-          success: false,
-          error: error.message
-        };
-      }
-
-      return {
-        success: true,
-        methodId: data.id
-      };
-    } catch (error) {
-      console.error('Error in addWithdrawalMethod:', error);
-      return {
-        success: false,
-        error: 'An unexpected error occurred'
-      };
-    }
-  }
-
-  /**
    * Request withdrawal
    */
   async requestWithdrawal(

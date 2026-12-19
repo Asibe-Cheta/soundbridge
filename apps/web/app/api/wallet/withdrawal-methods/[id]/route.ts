@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseRouteClient } from '@/src/lib/api-auth';
+import { createServiceClient } from '@/src/lib/supabase';
 
 /**
  * PUT/DELETE /api/wallet/withdrawal-methods/:id
@@ -18,7 +19,7 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { supabase, user, error: authError } = await getSupabaseRouteClient(request, true);
+    const { user, error: authError } = await getSupabaseRouteClient(request, true);
     if (authError || !user) {
       return NextResponse.json(
         { error: 'Authentication required' },
@@ -43,7 +44,8 @@ export async function PUT(
       updates.is_default = body.is_default;
     }
 
-    const { data, error } = await supabase
+    // Users have no write access to this table: the user_id filter below is the ownership check.
+    const { data, error } = await createServiceClient()
       .from('wallet_withdrawal_methods')
       .update(updates)
       .eq('id', id)
@@ -83,7 +85,7 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { supabase, user, error: authError } = await getSupabaseRouteClient(request, true);
+    const { user, error: authError } = await getSupabaseRouteClient(request, true);
     if (authError || !user) {
       return NextResponse.json(
         { error: 'Authentication required' },
@@ -99,7 +101,8 @@ export async function DELETE(
       );
     }
 
-    const { error } = await supabase
+    // Users have no write access to this table: the user_id filter below is the ownership check.
+    const { error } = await createServiceClient()
       .from('wallet_withdrawal_methods')
       .delete()
       .eq('id', id)
