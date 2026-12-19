@@ -1,45 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createServiceClient } from '@/src/lib/supabase';
+import { processDeletionRequest } from '@/src/lib/account-deletion';
 import { requireAdmin, isAdminAccessDenied } from '@/src/lib/admin-auth';
 
 type AdminAction = 'cancel' | 'process_now';
-
-async function anonymizeUser(serviceClient: ReturnType<typeof createServiceClient>, userId: string) {
-  const now = new Date().toISOString();
-  const { error } = await serviceClient
-    .from('profiles')
-    .update({
-      display_name: 'Deleted User',
-      username: `deleted_${userId}`,
-      bio: null,
-      avatar_url: null,
-      banner_url: null,
-      website: null,
-      phone: null,
-      latitude: null,
-      longitude: null,
-      expo_push_token: null,
-      social_links: {},
-      is_active: false,
-      is_public: false,
-      deleted_at: now,
-      updated_at: now,
-    })
-    .eq('id', userId);
-
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  // Phone, exact location and push token live here, not on profiles
-  const { error: privateError } = await serviceClient
-    .from('profile_private')
-    .delete()
-    .eq('user_id', userId);
-  if (privateError) {
-    throw new Error(privateError.message);
-  }
-}
 
 export async function GET(request: NextRequest) {
   try {
@@ -158,15 +121,18 @@ export async function PATCH(request: NextRequest) {
     }
 
     if (action === 'process_now') {
-      await anonymizeUser(serviceClient, existing.user_id);
-      const now = new Date().toISOString();
-      const { error: updateError } = await serviceClient
-        .from('account_deletion_requests')
-        .update({ status: 'processed', processed_at: now })
-        .eq('id', requestId);
-
-      if (updateError) {
-        console.error('Error processing request:', updateError);
+      if (existing.status !== 'pending') {
+        return NextResponse.json({ error: 'Request is not pending' }, { status: 409 });
+      }
+      const result = await processDeletionRequest(serviceClient, existing);
+      if (result.status === 'needs_review') {
+        return NextResponse.json(
+          { error: `Resolve first: ${result.reasons.join(', ').replace(/_/g, ' ')}` },
+          { status: 409 }
+        );
+      }
+      if (result.status === 'failed') {
+        console.error('Error processing deletion:', result.error);
         return NextResponse.json({ error: 'Failed to process request' }, { status: 500 });
       }
 
