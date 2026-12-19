@@ -3,6 +3,7 @@ import { INSTITUTIONAL_ACCESS_GRANTED_EVENT } from '@/src/contexts/AuthContext';
 
 export interface SubscriptionData {
   is_founding_member?: boolean;
+  withdrawals_paused?: boolean;
   subscription: {
     tier: 'free' | 'premium' | 'unlimited'; // Updated: premium and unlimited instead of pro/enterprise
     status: 'active' | 'cancelled' | 'expired' | 'trial' | 'past_due';
@@ -60,7 +61,6 @@ export interface SubscriptionHook {
   cancelSubscription: () => Promise<boolean>;
   updateUsage: (type: 'music' | 'podcast' | 'event' | 'play' | 'follower', amount?: number, storageUsed?: number) => Promise<boolean>;
   addEarnings: (amount: number) => Promise<boolean>;
-  requestPayout: () => Promise<boolean>;
 }
 
 export const useSubscription = (): SubscriptionHook => {
@@ -204,32 +204,6 @@ export const useSubscription = (): SubscriptionHook => {
     }
   };
 
-  const requestPayout = async (): Promise<boolean> => {
-    try {
-      const response = await fetch('/api/subscription/revenue', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ action: 'request_payout' }),
-      });
-
-      const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(result.error || 'Failed to request payout');
-      }
-
-      // Refresh data after successful request
-      await fetchSubscriptionData();
-      return true;
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to request payout');
-      console.error('Error requesting payout:', err);
-      return false;
-    }
-  };
-
   useEffect(() => {
     fetchSubscriptionData();
   }, []);
@@ -253,6 +227,5 @@ export const useSubscription = (): SubscriptionHook => {
     cancelSubscription,
     updateUsage,
     addEarnings,
-    requestPayout,
   };
 };
