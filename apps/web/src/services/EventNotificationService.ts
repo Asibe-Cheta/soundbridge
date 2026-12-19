@@ -194,13 +194,15 @@ class EventNotificationService {
    */
   async queueNotificationsForTrack(trackId: string): Promise<{ success: boolean; queued_count: number; error?: string }> {
     try {
-      const { data: track, error: trackError } = await getSupabaseAdmin()
+      const { data: trackRow, error: trackError } = await getSupabaseAdmin()
         .from('audio_tracks')
         .select(`
           id,
           title,
           genre,
           creator_id,
+          is_public,
+          deleted_at,
           creator:profiles!audio_tracks_creator_id_fkey(
             display_name,
             username
@@ -209,8 +211,19 @@ class EventNotificationService {
         .eq('id', trackId)
         .single();
 
+      const track = trackRow as {
+        genre: string | null;
+        creator_id: string;
+        is_public: boolean | null;
+        deleted_at: string | null;
+        creator: { display_name?: string; username?: string } | { display_name?: string; username?: string }[] | null;
+      } | null;
       if (trackError || !track) {
         return { success: false, queued_count: 0, error: 'Track not found' };
+      }
+
+      if (!track.is_public || track.deleted_at) {
+        return { success: true, queued_count: 0 };
       }
 
       const { data: matchingUsers, error: usersError } = await getSupabaseAdmin()
@@ -224,23 +237,25 @@ class EventNotificationService {
         return { success: true, queued_count: 0 };
       }
 
-      const creator = (track.creator as any)?.[0];
+      const creator = [track.creator].flat()[0];
       const creatorName = creator?.display_name || creator?.username || 'An artist';
       const genreLabel = track.genre || 'music';
 
+      // At most one new-track alert per creator per follower in 24 hours, so an album upload is one alert
+      const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      const { data: recent, error: recentError } = await getSupabaseAdmin()
+        .from('track_notifications')
+        .select('user_id, track:audio_tracks!inner(creator_id)')
+        .eq('track.creator_id', track.creator_id)
+        .gte('created_at', since);
+      if (recentError) {
+        return { success: false, queued_count: 0, error: recentError.message };
+      }
+      const recentlyAlerted = new Set((recent ?? []).map((row: { user_id: string }) => row.user_id));
+
       const notifications = [];
       for (const user of matchingUsers) {
-        const { data: existingNotif } = await getSupabaseAdmin()
-          .from('track_notifications')
-          .select('id')
-          .eq('user_id', user.user_id)
-          .eq('track_id', trackId)
-          .eq('notification_type', 'track_release')
-          .single();
-
-        if (existingNotif) {
-          continue;
-        }
+        if (recentlyAlerted.has(user.user_id)) continue;
 
         const scheduledFor = this.calculateScheduledTime(
           user.quiet_hours_enabled,
@@ -262,7 +277,7 @@ class EventNotificationService {
       if (notifications.length > 0) {
         const { error: insertError } = await getSupabaseAdmin()
           .from('track_notifications')
-          .insert(notifications);
+          .upsert(notifications, { onConflict: 'user_id,track_id,notification_type', ignoreDuplicates: true });
 
         if (insertError) {
           return { success: false, queued_count: 0, error: insertError.message };
@@ -347,7 +362,6 @@ class EventNotificationService {
 
       // Prepare Expo push messages
       const messages: ExpoPushMessage[] = [];
-      const notificationIdMap = new Map<string, string>(); // push_token -> notification_id
 
       for (const notification of liveNotifications) {
         const pushToken = tokenMap.get(notification.user_id);
@@ -385,7 +399,6 @@ class EventNotificationService {
           badge: 1,
         });
 
-        notificationIdMap.set(pushToken, notification.id);
       }
 
       if (messages.length === 0) {
@@ -407,7 +420,7 @@ class EventNotificationService {
           for (let i = 0; i < ticketChunk.length; i++) {
             const ticket = ticketChunk[i];
             const message = chunk[i];
-            const notificationId = notificationIdMap.get(message.to as string);
+            const notificationId = (message.data as { notificationId?: string } | undefined)?.notificationId;
 
             if (!notificationId) continue;
 
@@ -555,7 +568,6 @@ class EventNotificationService {
       const tokenMap = await getPushTokensForUsers(getSupabaseAdmin(), userIds);
 
       const messages: ExpoPushMessage[] = [];
-      const notificationIdMap = new Map<string, string>();
 
       for (const notification of liveNotifications) {
         const pushToken = tokenMap.get(notification.user_id);
@@ -597,7 +609,6 @@ class EventNotificationService {
           badge: 1,
         });
 
-        notificationIdMap.set(pushToken, notification.id);
       }
 
       if (messages.length === 0) {
@@ -615,7 +626,7 @@ class EventNotificationService {
           for (let i = 0; i < ticketChunk.length; i++) {
             const ticket = ticketChunk[i];
             const message = chunk[i];
-            const notificationId = notificationIdMap.get(message.to as string);
+            const notificationId = (message.data as { notificationId?: string } | undefined)?.notificationId;
 
             if (!notificationId) continue;
 

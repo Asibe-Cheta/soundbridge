@@ -1,24 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { processDueDeletionRequests } from '@/src/lib/account-deletion';
+import { isCronOrServiceRoleAuthorized } from '@/src/lib/cron-auth';
+import { createServiceClient } from '@/src/lib/supabase';
 
+export const dynamic = 'force-dynamic';
+export const maxDuration = 300;
+
+/** Daily (see vercel.json): finishes account deletions once the 14-day window is over. */
 export async function GET(request: NextRequest) {
-  const authHeader = request.headers.get('authorization') || '';
-  const token = authHeader.replace('Bearer ', '');
-
-  if (!token || token !== process.env.CRON_SECRET) {
+  if (!isCronOrServiceRoleAuthorized(request)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
-
-  const { data, error } = await supabase.rpc('process_account_deletion_retention');
-
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  try {
+    const summary = await processDueDeletionRequests(createServiceClient());
+    return NextResponse.json({ success: summary.failed === 0, ...summary }, { status: summary.failed ? 500 : 200 });
+  } catch (error) {
+    console.error('[account-deletion] job failed', error);
+    return NextResponse.json({ error: 'Failed to process deletions' }, { status: 500 });
   }
-
-  return NextResponse.json({ success: true, processed: data });
 }
