@@ -24,7 +24,7 @@ export async function getPushToken(
 ): Promise<string | null> {
   const { data: profile } = await supabase
     .from('profiles')
-    .select('expo_push_token')
+    .select('expo_push_token:private_push_token')
     .eq('id', userId)
     .maybeSingle();
   const profileToken = (profile as { expo_push_token?: string } | null)?.expo_push_token ?? null;
@@ -57,7 +57,7 @@ export async function getPushTokensForUsers(
 
   const { data: profiles } = await supabase
     .from('profiles')
-    .select('id, expo_push_token')
+    .select('id, expo_push_token:private_push_token')
     .in('id', userIds);
 
   const profileTokenById = new Map<string, string | null>(

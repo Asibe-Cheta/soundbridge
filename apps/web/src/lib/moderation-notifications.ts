@@ -155,7 +155,7 @@ export async function sendPushNotification(data: ModerationNotificationData): Pr
     // Get user's push token
     const { data: profile } = await supabase
       .from('profiles')
-      .select('expo_push_token')
+      .select('expo_push_token:private_push_token')
       .eq('id', data.userId)
       .single();
 

@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
 
     const { data, error } = await supabase
       .from('profiles')
-      .select('latitude, longitude, location_updated_at')
+      .select('latitude:private_latitude, longitude:private_longitude, location_updated_at')
       .eq('id', user.id)
       .single();
 

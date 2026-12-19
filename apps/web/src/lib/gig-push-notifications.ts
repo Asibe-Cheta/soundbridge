@@ -21,7 +21,7 @@ async function getPushTokenForUser(supabase: SupabaseClient, userId: string): Pr
     .maybeSingle();
   const token = (tokenRow as { push_token?: string } | null)?.push_token ?? null;
   if (token && isValidExpoPushToken(token)) return token;
-  const { data: profile } = await supabase.from('profiles').select('expo_push_token').eq('id', userId).maybeSingle();
+  const { data: profile } = await supabase.from('profiles').select('expo_push_token:private_push_token').eq('id', userId).maybeSingle();
   const profileToken = (profile as { expo_push_token?: string } | null)?.expo_push_token ?? null;
   if (profileToken && isValidExpoPushToken(profileToken)) return profileToken;
   return null;

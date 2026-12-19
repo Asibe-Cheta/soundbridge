@@ -62,9 +62,9 @@ async function fetchFollowersWithPushTokens(
     const chunk = followerIds.slice(i, i + PREFERENCE_CHUNK_SIZE);
     const { data, error } = await supabase
       .from('profiles')
-      .select('id, expo_push_token')
+      .select('id, expo_push_token:private_push_token')
       .in('id', chunk)
-      .not('expo_push_token', 'is', null);
+      .not('private_push_token', 'is', null);
     if (error) {
       console.error('[live-stream-notifications] profiles chunk fetch failed:', error.message);
       continue;

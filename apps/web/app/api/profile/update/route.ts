@@ -133,7 +133,22 @@ export async function POST(request: NextRequest) {
       updatedProfile = data;
     }
 
-    console.log('✅ Profile updated successfully:', updatedProfile);
+    // Null means the person cleared their number. Blank strings are ignored: older
+    // mobile apps send one because they can no longer read the stored number.
+    if (updateData.phone === null) {
+      const { error: phoneError } = await (supabase.from('profile_private') as any)
+        .update({ phone: null })
+        .eq('user_id', userId);
+      if (phoneError) {
+        console.error('❌ Error clearing phone:', phoneError);
+        return NextResponse.json(
+          { success: false, error: 'Failed to clear phone number' },
+          { status: 500 }
+        );
+      }
+    }
+
+    console.log('✅ Profile updated successfully:', updatedProfile?.id);
 
     return NextResponse.json({
       success: true,

@@ -30,7 +30,7 @@ async function fetchEarlyAdopterProfiles(supabase: SupabaseClient): Promise<Prof
   const { data, error } = await supabase
     .from('profiles')
     .select(
-      'id, expo_push_token, display_name, subscription_tier, subscription_status, subscription_period_end, stripe_subscription_id, revenuecat_customer_id',
+      'id, expo_push_token:private_push_token, display_name, subscription_tier, subscription_status, subscription_period_end, stripe_subscription_id, revenuecat_customer_id',
     )
     .eq('early_adopter', true);
 
@@ -370,7 +370,7 @@ async function runPostExpiryPushStage(
 
     const { data: profile } = await supabase
       .from('profiles')
-      .select('expo_push_token')
+      .select('expo_push_token:private_push_token')
       .eq('id', userId)
       .maybeSingle();
 

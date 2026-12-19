@@ -347,7 +347,7 @@ export async function POST(request: NextRequest) {
       // Also push to the organizer's device — same pattern as sendQueuedNotifications.
       const { data: organizerProfileForPush } = await supabaseAdmin
         .from('profiles')
-        .select('expo_push_token')
+        .select('expo_push_token:private_push_token')
         .eq('id', event.creator_id)
         .maybeSingle();
       let organizerPushToken = organizerProfileForPush?.expo_push_token;
