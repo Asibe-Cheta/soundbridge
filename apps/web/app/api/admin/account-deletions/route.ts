@@ -16,6 +16,9 @@ async function anonymizeUser(serviceClient: ReturnType<typeof createServiceClien
       banner_url: null,
       website: null,
       phone: null,
+      latitude: null,
+      longitude: null,
+      expo_push_token: null,
       social_links: {},
       is_active: false,
       is_public: false,
@@ -26,6 +29,15 @@ async function anonymizeUser(serviceClient: ReturnType<typeof createServiceClien
 
   if (error) {
     throw new Error(error.message);
+  }
+
+  // Phone, exact location and push token live here, not on profiles
+  const { error: privateError } = await serviceClient
+    .from('profile_private')
+    .delete()
+    .eq('user_id', userId);
+  if (privateError) {
+    throw new Error(privateError.message);
   }
 }
 

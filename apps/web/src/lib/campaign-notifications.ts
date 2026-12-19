@@ -73,8 +73,8 @@ async function fetchPushTargets(
   for (;;) {
     let query = supabase
       .from('profiles')
-      .select('id, expo_push_token')
-      .not('expo_push_token', 'is', null);
+      .select('id, expo_push_token:private_push_token')
+      .not('private_push_token', 'is', null);
     if (audience === 'creators') {
       query = query.eq('role', 'creator');
     }

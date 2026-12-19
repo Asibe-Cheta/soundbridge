@@ -61,7 +61,7 @@ export async function GET(request: NextRequest) {
 
     const { data: profile } = await supabase
       .from('profiles')
-      .select('expo_push_token')
+      .select('expo_push_token:private_push_token')
       .eq('id', targetUserId)
       .maybeSingle();
 

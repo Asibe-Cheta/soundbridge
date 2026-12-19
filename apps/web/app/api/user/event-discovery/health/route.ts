@@ -11,7 +11,7 @@ export async function GET(request: NextRequest) {
 
     const { data: profile, error: profileError } = await supabase
       .from('profiles')
-      .select('id, latitude, longitude, preferred_event_distance')
+      .select('id, latitude:private_latitude, longitude:private_longitude, preferred_event_distance')
       .eq('id', user.id)
       .single();
 

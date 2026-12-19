@@ -31,7 +31,7 @@ export async function POST(
       `
       *,
       creator:profiles!distribution_requests_creator_id_fkey (
-        id, display_name, username, expo_push_token
+        id, display_name, username, expo_push_token:private_push_token
       )
     `,
     )

@@ -54,7 +54,7 @@ async function getUserPushTokens(userId: string): Promise<string[]> {
 
   const { data: profile } = await supabase
     .from('profiles')
-    .select('expo_push_token')
+    .select('expo_push_token:private_push_token')
     .eq('id', userId)
     .maybeSingle();
   const profileToken = (profile as { expo_push_token?: string } | null)?.expo_push_token;

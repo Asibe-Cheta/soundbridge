@@ -358,7 +358,7 @@ async function loadProfilesByIds(
     const chunk = userIds.slice(i, i + PROFILE_CHUNK_SIZE);
     const { data, error } = await supabase
       .from('profiles')
-      .select('id, city, latitude, longitude, preferred_moods')
+      .select('id, city, latitude:private_latitude, longitude:private_longitude, preferred_moods')
       .in('id', chunk);
 
     if (error) throw new Error(`profiles: ${error.message}`);
@@ -585,7 +585,7 @@ export async function debugEventMatchForUser(
 
   const { data: profile } = await supabase
     .from('profiles')
-    .select('id, city, latitude, longitude, preferred_moods')
+    .select('id, city, latitude:private_latitude, longitude:private_longitude, preferred_moods')
     .eq('id', userId)
     .maybeSingle();
 

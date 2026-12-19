@@ -164,7 +164,7 @@ serve(async (req) => {
 
     const { data: profiles } = await supabase
       .from('profiles')
-      .select('id, expo_push_token')
+      .select('id, expo_push_token:private_push_token')
       .in('id', sendableUserIds)
     const { data: tokenRows } = await supabase
       .from('user_push_tokens')

@@ -479,7 +479,7 @@ export default function ProfilePage() {
           bio: profileData.bio,
           location: profileData.location,
           website: profileData.website,
-          phone: profileData.phone,
+          phone: profileData.phone || null,
           genres: profileData.genre ? [profileData.genre] : [],
           experience_level: profileData.experience
         }),

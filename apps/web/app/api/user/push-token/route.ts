@@ -9,6 +9,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseRouteClient } from '@/src/lib/api-auth';
+import { createServiceClient } from '@/src/lib/supabase';
 
 export async function POST(request: NextRequest) {
   try {
@@ -205,6 +206,14 @@ export async function DELETE(request: NextRequest) {
       .update({ expo_push_token: null, updated_at: new Date().toISOString() })
       .eq('id', user.id)
       .eq('expo_push_token', pushToken);
+    const { error: privateError } = await createServiceClient()
+      .from('profile_private')
+      .update({ expo_push_token: null })
+      .eq('user_id', user.id)
+      .eq('expo_push_token', pushToken);
+    if (privateError) {
+      console.error('Error clearing private push token:', privateError);
+    }
     
     console.log(`✅ Push token deactivated successfully`);
     
