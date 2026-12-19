@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseRouteClient } from '@/src/lib/api-auth';
 import { createServiceClient } from '@/src/lib/supabase';
+import { areWithdrawalsPaused } from '@/src/lib/payouts/withdrawals-status';
 import { resolveEffectiveTier } from '@/src/lib/effective-subscription-tier';
 
 export async function GET(request: NextRequest) {
@@ -219,6 +220,7 @@ export async function GET(request: NextRequest) {
       success: true,
       data: {
         is_founding_member: isFoundingMember,
+        withdrawals_paused: areWithdrawalsPaused(),
         subscription: finalSubscription,
         usage: usage || defaultUsage,
         revenue: revenue || defaultRevenue,

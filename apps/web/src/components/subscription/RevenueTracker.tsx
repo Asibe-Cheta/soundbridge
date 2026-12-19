@@ -1,47 +1,17 @@
 'use client';
 
-import React, { useState } from 'react';
+import React from 'react';
 import Link from 'next/link';
 import { useSubscription } from '../../hooks/useSubscription';
-import { DollarSign, TrendingUp, CreditCard, Loader2, AlertCircle, CheckCircle } from 'lucide-react';
+import WithdrawAction from './WithdrawAction';
+import { DollarSign, TrendingUp, CreditCard, Loader2, AlertCircle } from 'lucide-react';
 
 interface RevenueTrackerProps {
   className?: string;
 }
 
 const RevenueTracker: React.FC<RevenueTrackerProps> = ({ className = '' }) => {
-  const { data, loading, error, requestPayout, addEarnings } = useSubscription();
-  const [isRequestingPayout, setIsRequestingPayout] = useState(false);
-  const [payoutMessage, setPayoutMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null);
-
-  const handleRequestPayout = async () => {
-    if (!data?.revenue.can_request_payout) return;
-
-    setIsRequestingPayout(true);
-    setPayoutMessage(null);
-
-    try {
-      const success = await requestPayout();
-      if (success) {
-        setPayoutMessage({
-          type: 'success',
-          text: 'Your withdrawal request has been submitted. Funds are sent to your bank (Fincra where supported) and typically arrive within 1–3 business days.'
-        });
-      } else {
-        setPayoutMessage({
-          type: 'error',
-          text: 'Failed to submit payout request. Please try again or contact support.'
-        });
-      }
-    } catch (err) {
-      setPayoutMessage({
-        type: 'error',
-        text: 'An error occurred while requesting payout. Please try again.'
-      });
-    } finally {
-      setIsRequestingPayout(false);
-    }
-  };
+  const { data, loading, error } = useSubscription();
 
   if (loading) {
     return (
@@ -212,51 +182,19 @@ const RevenueTracker: React.FC<RevenueTrackerProps> = ({ className = '' }) => {
                   Payout Information
                 </h4>
                 <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  Minimum payout threshold: {revenue.formatted_payout_threshold}
+                  Withdrawals are made from your wallet.
                 </p>
               </div>
-              <button
-                onClick={handleRequestPayout}
-                disabled={!revenue.can_request_payout || isRequestingPayout}
-                className={`px-4 py-2 rounded-lg font-medium transition-colors ${
-                  revenue.can_request_payout && !isRequestingPayout
-                    ? 'bg-green-600 text-white hover:bg-green-700'
-                    : 'bg-gray-300 text-gray-500 cursor-not-allowed'
-                }`}
-              >
-                {isRequestingPayout ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin inline mr-2" />
-                    Requesting...
-                  </>
-                ) : (
-                  'Request Payout'
-                )}
-              </button>
+              <WithdrawAction withdrawalsPaused={data.withdrawals_paused} />
             </div>
-
-            {payoutMessage && (
-              <div className={`p-3 rounded-lg mb-4 ${
-                payoutMessage.type === 'success' 
-                  ? 'bg-green-50 border border-green-200 text-green-800' 
-                  : 'bg-red-50 border border-red-200 text-red-800'
-              }`}>
-                <div className="flex items-center">
-                  {payoutMessage.type === 'success' ? (
-                    <CheckCircle className="h-4 w-4 mr-2" />
-                  ) : (
-                    <AlertCircle className="h-4 w-4 mr-2" />
-                  )}
-                  <span className="text-sm">{payoutMessage.text}</span>
-                </div>
-              </div>
-            )}
 
             <div className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
               <p>Last payout: {formatDate(revenue.last_payout_at)}</p>
-              <p className="mt-1">
-                Funds are sent to your bank (Fincra where supported) and typically arrive within 1–3 business days. No SoundBridge fees charged.
-              </p>
+              {data.withdrawals_paused === false && (
+                <p className="mt-1">
+                  Funds are sent to your bank (Fincra where supported) and typically arrive within 1–3 business days. No SoundBridge fees charged.
+                </p>
+              )}
             </div>
           </div>
 
