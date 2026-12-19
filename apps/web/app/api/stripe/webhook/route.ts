@@ -24,6 +24,7 @@ import {
   finalizeRequestRoomFromSucceededPaymentIntent,
   isRequestRoomTipPaymentIntent,
 } from '@/src/lib/request-room-payment-intent-webhook';
+import { refundContentSale } from '@/src/lib/content-sale';
 import { markEarlyAdopterConverted } from '@/src/lib/early-adopter-conversion';
 import { recordReferralConversion } from '@/src/lib/partner-referrals';
 import { hasManualPermanentSubscriptionGrant } from '@/src/lib/revenuecat-entitlements';
@@ -139,6 +140,8 @@ export async function POST(request: NextRequest) {
       case 'charge.refunded':
         const charge = event.data.object as any;
         await handleRefundProcessed(charge, supabase);
+        // Throws on failure, so Stripe gets a 500 and sends the refund again.
+        await refundContentSale(supabase, charge);
         break;
 
       case 'refund.created':
@@ -169,11 +172,8 @@ export async function POST(request: NextRequest) {
             console.error('[webhook] finalizeRequestRoom threw:', requestRoomErr);
           }
         } else if (isContentSalePaymentIntent(piSucceeded)) {
-          try {
-            await recordContentSaleFromPaymentIntent(piSucceeded, supabase);
-          } catch (contentErr) {
-            console.error('[webhook] recordContentSale threw:', contentErr);
-          }
+          // Throws if the sale was not saved, so Stripe gets a 500 and sends it again.
+          await recordContentSaleFromPaymentIntent(piSucceeded, supabase);
         }
         break;
       }
@@ -201,11 +201,8 @@ export async function POST(request: NextRequest) {
             console.error('[webhook] finalizeRequestRoom threw:', requestRoomErr);
           }
         } else if (isContentSalePaymentIntent(pi)) {
-          try {
-            await recordContentSaleFromPaymentIntent(pi, supabase);
-          } catch (contentErr) {
-            console.error('[webhook] recordContentSale threw:', contentErr);
-          }
+          // Throws if the sale was not saved, so Stripe gets a 500 and sends it again.
+          await recordContentSaleFromPaymentIntent(pi, supabase);
         }
         break;
       }

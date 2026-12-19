@@ -4,6 +4,7 @@ import { stripe } from '@/src/lib/stripe';
 import { createClient } from '@supabase/supabase-js';
 import Stripe from 'stripe';
 import { recordContentSaleFromPaymentIntent } from '@/src/lib/content-purchase-payment-intent-webhook';
+import { refundContentSale } from '@/src/lib/content-sale';
 import { finalizeTipFromSucceededPaymentIntent } from '@/src/lib/tip-payment-intent-webhook';
 import { finalizeRequestRoomFromSucceededPaymentIntent } from '@/src/lib/request-room-payment-intent-webhook';
 
@@ -79,7 +80,7 @@ export async function POST(request: NextRequest) {
         break;
 
       case 'charge.refunded':
-        await handleRefund(event.data.object as Stripe.Charge, supabase);
+        await refundContentSale(supabase, event.data.object as Stripe.Charge);
         break;
 
       default:
@@ -144,68 +145,5 @@ async function handlePaymentCanceled(
     // Just log it - no action needed
   } catch (error: any) {
     console.error('Error handling payment cancellation:', error);
-  }
-}
-
-/**
- * Handle refund
- */
-async function handleRefund(
-  charge: Stripe.Charge,
-  supabase: ReturnType<typeof createClient>
-) {
-  try {
-    // Find the purchase record
-    const { data: purchase } = await supabase
-      .from('content_purchases')
-      .select('*')
-      .eq('transaction_id', charge.payment_intent as string)
-      .single();
-
-    if (!purchase) {
-      console.log('No purchase found for refund:', charge.payment_intent);
-      return;
-    }
-
-    // Update purchase status to refunded
-    await supabase
-      .from('content_purchases')
-      .update({ status: 'refunded' })
-      .eq('id', purchase.id);
-
-    // Deduct from creator wallet (if not already deducted)
-    if (purchase.status === 'completed') {
-      await supabase
-        .rpc('add_wallet_transaction', {
-          user_uuid: purchase.user_id, // This should be creator_id, but using user_id from purchase
-          transaction_type: 'refund',
-          amount: -purchase.creator_earnings, // Negative amount
-          description: `Refund: Content purchase`,
-          reference_id: charge.id,
-          p_currency: String(purchase.currency || 'USD').toUpperCase(),
-          p_stripe_payment_intent_id: String(charge.payment_intent ?? ''),
-        });
-    }
-
-    // Decrement sales count
-    if (purchase.content_type === 'track') {
-      const { data: currentTrack } = await supabase
-        .from('audio_tracks')
-        .select('total_sales_count, total_revenue')
-        .eq('id', purchase.content_id)
-        .single();
-
-      await supabase
-        .from('audio_tracks')
-        .update({
-          total_sales_count: Math.max(0, (currentTrack?.total_sales_count || 0) - 1),
-          total_revenue: Math.max(0, Number(currentTrack?.total_revenue || 0) - purchase.price_paid),
-        })
-        .eq('id', purchase.content_id);
-    }
-
-    console.log('✅ Refund processed for purchase:', purchase.id);
-  } catch (error: any) {
-    console.error('Error handling refund:', error);
   }
 }

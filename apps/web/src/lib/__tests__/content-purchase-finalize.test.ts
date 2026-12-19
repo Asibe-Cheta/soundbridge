@@ -42,7 +42,7 @@ const intent = (over: Record<string, unknown> = {}) =>
     id: 'pi_1',
     amount: 200,
     currency: 'usd',
-    metadata: { buyer_id: 'buyer', content_id: 't1', content_type: 'track' },
+    metadata: { buyer_id: 'buyer', creator_id: 'creator', content_id: 't1', content_type: 'track' },
     ...over,
   }) as unknown as Stripe.PaymentIntent;
 
