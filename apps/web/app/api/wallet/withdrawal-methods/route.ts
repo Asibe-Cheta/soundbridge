@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseRouteClient } from '@/src/lib/api-auth';
+import { createServiceClient } from '@/src/lib/supabase';
 import { syncFincraWalletWithdrawalMethodsFromCreatorBank } from '@/src/lib/payouts/sync-fincra-withdrawal-method-from-creator-bank';
 
 /**
@@ -56,7 +57,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { supabase, user, error: authError } = await getSupabaseRouteClient(request, true);
+    const { user, error: authError } = await getSupabaseRouteClient(request, true);
     if (authError || !user) {
       return NextResponse.json(
         { error: 'Authentication required' },
@@ -204,7 +205,8 @@ export async function POST(request: NextRequest) {
 
     // Create withdrawal method with country information.
     // Auto-verify on creation so Withdrawal screen does not show "Pending" (WEB_TEAM_ACCOUNT_VERIFICATION_STATUS.md).
-    const { data: method, error: methodError } = await supabase
+    // Users have no write access to this table; user_id comes from the verified session.
+    const { data: method, error: methodError } = await createServiceClient()
       .from('wallet_withdrawal_methods')
       .insert({
         user_id: user.id,

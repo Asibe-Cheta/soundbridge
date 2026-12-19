@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { createServiceClient } from '@/src/lib/supabase';
 import { decryptSecret } from '@/src/lib/encryption';
 import { fincraCountryForCurrency, isFincraCurrency, type FincraCurrency } from '@/src/lib/fincra';
 
@@ -27,10 +28,12 @@ function isFincraLocalBankRow(row: {
  * Ensures `wallet_withdrawal_methods` has a verified `bank_transfer` row for each
  * verified Fincra-rail `creator_bank_accounts` row (NGN/GHS/KES, non–Stripe Connect).
  * Safe for any authenticated user (not creator-only); idempotent per user+currency.
+ * Reads with the caller's client; writes with `service`, because users cannot write this table.
  */
 export async function syncFincraWalletWithdrawalMethodsFromCreatorBank(
   supabase: SupabaseClient,
   userId: string,
+  service: SupabaseClient = createServiceClient(),
 ): Promise<{ synced: number }> {
   const { data: rows, error } = await supabase
     .from('creator_bank_accounts')
@@ -97,7 +100,7 @@ export async function syncFincraWalletWithdrawalMethodsFromCreatorBank(
     const existingId = existingList?.[0]?.id;
 
     if (existingId) {
-      const { error: upErr } = await supabase
+      const { error: upErr } = await service
         .from('wallet_withdrawal_methods')
         .update({
           method_name: methodName,
@@ -106,13 +109,14 @@ export async function syncFincraWalletWithdrawalMethodsFromCreatorBank(
           is_verified: true,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', existingId);
+        .eq('id', existingId)
+        .eq('user_id', userId);
       if (upErr) {
         console.error('syncFincraWalletWithdrawalMethodsFromCreatorBank update:', upErr);
         continue;
       }
     } else {
-      const { error: insErr } = await supabase.from('wallet_withdrawal_methods').insert({
+      const { error: insErr } = await service.from('wallet_withdrawal_methods').insert({
         user_id: userId,
         method_type: 'bank_transfer',
         method_name: methodName,
