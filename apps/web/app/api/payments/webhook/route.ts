@@ -68,7 +68,10 @@ export async function POST(request: NextRequest) {
     switch (event.type) {
       case 'payment_intent.succeeded':
       case 'payment_intent.amount_capturable_updated':
-        await handlePaymentSucceeded(event.data.object as Stripe.PaymentIntent, supabase);
+        if (!(await handlePaymentSucceeded(event.data.object as Stripe.PaymentIntent, supabase))) {
+          // Not credited yet: Stripe must send it again.
+          return NextResponse.json({ error: 'Payment not credited' }, { status: 500, headers: corsHeaders });
+        }
         break;
 
       case 'payment_intent.payment_failed':
@@ -100,17 +103,20 @@ export async function POST(request: NextRequest) {
   }
 }
 
+/** False only when a Request Room payment still has to be credited. */
 async function handlePaymentSucceeded(
   paymentIntent: Stripe.PaymentIntent,
   supabase: ReturnType<typeof createClient>
-) {
+): Promise<boolean> {
   try {
     await finalizeTipFromSucceededPaymentIntent(paymentIntent, supabase);
-    await finalizeRequestRoomFromSucceededPaymentIntent(paymentIntent, supabase);
+    const requestRoomResult = await finalizeRequestRoomFromSucceededPaymentIntent(paymentIntent, supabase);
+    if (!requestRoomResult.ok && requestRoomResult.retry) return false;
     await recordContentSaleFromPaymentIntent(paymentIntent, supabase);
   } catch (error: any) {
     console.error('Error handling payment success:', error);
   }
+  return true;
 }
 
 /**

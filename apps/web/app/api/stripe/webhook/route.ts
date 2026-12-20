@@ -163,13 +163,11 @@ export async function POST(request: NextRequest) {
             console.error('[webhook] finalizeTip threw:', tipErr);
           }
         } else if (isRequestRoomTipPaymentIntent(piSucceeded)) {
-          try {
-            const requestRoomResult = await finalizeRequestRoomFromSucceededPaymentIntent(piSucceeded, supabase);
-            if (!requestRoomResult.ok) {
-              console.error('[webhook] finalizeRequestRoom result:', requestRoomResult.reason, piSucceeded.id);
-            }
-          } catch (requestRoomErr) {
-            console.error('[webhook] finalizeRequestRoom threw:', requestRoomErr);
+          const requestRoomResult = await finalizeRequestRoomFromSucceededPaymentIntent(piSucceeded, supabase);
+          if (!requestRoomResult.ok) {
+            console.error('[webhook] finalizeRequestRoom result:', requestRoomResult.reason, piSucceeded.id);
+            // Stripe gets a 500 and sends the event again, so the creator is still credited.
+            if (requestRoomResult.retry) throw new Error('request room payment not credited');
           }
         } else if (isContentSalePaymentIntent(piSucceeded)) {
           // Throws if the sale was not saved, so Stripe gets a 500 and sends it again.
@@ -192,13 +190,11 @@ export async function POST(request: NextRequest) {
             console.error('[webhook] finalizeTip threw:', tipErr);
           }
         } else if (isRequestRoomTipPaymentIntent(pi)) {
-          try {
-            const requestRoomResult = await finalizeRequestRoomFromSucceededPaymentIntent(pi, supabase);
-            if (!requestRoomResult.ok) {
-              console.error('[webhook] finalizeRequestRoom result:', requestRoomResult.reason, pi.id);
-            }
-          } catch (requestRoomErr) {
-            console.error('[webhook] finalizeRequestRoom threw:', requestRoomErr);
+          const requestRoomResult = await finalizeRequestRoomFromSucceededPaymentIntent(pi, supabase);
+          if (!requestRoomResult.ok) {
+            console.error('[webhook] finalizeRequestRoom result:', requestRoomResult.reason, pi.id);
+            // Stripe gets a 500 and sends the event again, so the creator is still credited.
+            if (requestRoomResult.retry) throw new Error('request room payment not credited');
           }
         } else if (isContentSalePaymentIntent(pi)) {
           // Throws if the sale was not saved, so Stripe gets a 500 and sends it again.

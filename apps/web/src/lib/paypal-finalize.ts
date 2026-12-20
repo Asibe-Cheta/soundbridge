@@ -4,6 +4,7 @@ import { recordTipRoomTipStat } from '@/src/lib/tip-room-stats';
 import { sendExpoPushIfAllowed } from '@/src/lib/notification-push-preferences';
 import { SendGridService } from '@/src/lib/sendgrid-service';
 import { notifyCreatorContentPurchasePush } from '@/src/lib/content-purchase-push';
+import { creditRequestRoomPayment } from '@/src/lib/request-room-payment-intent-webhook';
 
 export type PayPalChargeType = 'tip_room' | 'fan_landing_tip' | 'request_room_tip' | 'content_purchase';
 
@@ -22,7 +23,7 @@ export interface PayPalPendingCharge {
   paypal_capture_id: string | null;
 }
 
-export type FinalizeResult = { ok: boolean; reason?: string };
+export type FinalizeResult = { ok: boolean; reason?: string; retry?: boolean };
 
 /**
  * Idempotent: safe to call from both the client-driven capture-order route and the PayPal
@@ -180,7 +181,7 @@ async function finalizeFanLandingStyleTip(
   return { ok: true };
 }
 
-/** Mirrors finalizeRequestRoomFromSucceededPaymentIntent in request-room-payment-intent-webhook.ts. */
+/** Same single-transaction credit as the Stripe path, keyed on the PayPal capture id. */
 async function finalizeRequestRoomTip(
   supabase: SupabaseClient,
   charge: PayPalPendingCharge,
@@ -189,111 +190,28 @@ async function finalizeRequestRoomTip(
   const meta = charge.metadata || {};
   const sessionId = String(meta.session_id || '').trim();
   const songRequest = String(meta.song_request || '').trim();
-  const tipperName = String(meta.tipper_name || 'Anonymous').trim() || 'Anonymous';
   const leadEmail = String(meta.lead_email || '').trim().toLowerCase();
-  const gdprConsent = Boolean(meta.gdpr_consent);
 
   if (!sessionId || !songRequest) {
     return { ok: false, reason: 'missing_metadata' };
   }
 
-  const { data: existingReq } = await supabase
-    .from('request_room_requests')
-    .select('id')
-    .eq('payment_intent_id', captureId)
-    .maybeSingle();
-  if (existingReq) return { ok: true };
-
-  const { error: insertErr } = await supabase.from('request_room_requests').insert({
-    session_id: sessionId,
-    creator_id: charge.creator_id,
-    song_request: songRequest,
-    tipper_name: tipperName,
-    tipper_user_id: null,
-    tip_amount: charge.amount,
-    payment_intent_id: captureId,
-    status: 'pending',
-    payment_method_type: 'paypal',
-  });
-  if (insertErr) {
-    console.error('[paypal finalize][request_room] insert failed:', insertErr);
-    return { ok: false, reason: 'insert_request_failed' };
-  }
-
-  if (leadEmail && gdprConsent) {
-    const { error: leadErr } = await supabase.from('request_room_leads').insert({
-      session_id: sessionId,
-      creator_id: charge.creator_id,
-      email: leadEmail,
-      tip_amount: charge.amount,
-      song_request: songRequest,
-      gdpr_consent: true,
-      converted: false,
-    });
-    if (leadErr) console.error('[paypal finalize][request_room] lead insert error:', leadErr);
-  }
-
-  const { data: sessionRow, error: sessionReadErr } = await supabase
-    .from('request_room_sessions')
-    .select('total_tips_collected,total_requests_received')
-    .eq('id', sessionId)
-    .maybeSingle();
-  if (sessionReadErr) {
-    console.error('[paypal finalize][request_room] session read error:', sessionReadErr);
-  } else if (sessionRow) {
-    const { error: sessionErr } = await supabase
-      .from('request_room_sessions')
-      .update({
-        total_tips_collected: Number(sessionRow.total_tips_collected || 0) + charge.amount,
-        total_requests_received: Number(sessionRow.total_requests_received || 0) + 1,
-      })
-      .eq('id', sessionId);
-    if (sessionErr) console.error('[paypal finalize][request_room] session totals update error:', sessionErr);
-  }
-
-  const { error: walletErr } = await supabase.rpc('add_wallet_transaction', {
-    user_uuid: charge.creator_id,
-    transaction_type: 'tip_received',
-    amount: charge.creator_earnings,
-    description: `Request Room tip: ${songRequest}`,
-    reference_id: captureId,
-    metadata: {
-      source: 'request_room',
-      session_id: sessionId,
-      tipper_name: tipperName,
-      gross_amount: charge.amount,
-      platform_fee: charge.platform_fee,
-      creator_earnings: charge.creator_earnings,
-      platform_fee_percent: PLATFORM_FEE_PERCENT,
-      payment_method: 'paypal',
+  return creditRequestRoomPayment(
+    supabase,
+    {
+      paymentId: captureId,
+      sessionId,
+      creatorId: charge.creator_id,
+      songRequest,
+      tipperName: String(meta.tipper_name || '').trim() || 'Anonymous',
+      grossMinor: Math.round(charge.amount * 100),
+      platformFeeMinor: Math.round(charge.platform_fee * 100),
+      currency: charge.currency,
+      paymentMethodType: 'paypal',
+      leadEmail: meta.gdpr_consent && leadEmail ? leadEmail : null,
     },
-    p_currency: charge.currency.toUpperCase(),
-    p_stripe_payment_intent_id: captureId,
-  });
-  if (walletErr) {
-    console.error('[paypal finalize][request_room] wallet credit error:', walletErr);
-    return { ok: false, reason: 'wallet_credit_failed' };
-  }
-
-  try {
-    const { error: revenueErr } = await supabase.rpc('insert_platform_revenue', {
-      p_charge_type: 'request_room',
-      p_gross_amount: Math.round(charge.amount * 100),
-      p_platform_fee_amount: Math.round(charge.platform_fee * 100),
-      p_platform_fee_percent: PLATFORM_FEE_PERCENT,
-      p_creator_payout_amount: Math.round(charge.creator_earnings * 100),
-      p_stripe_payment_intent_id: captureId,
-      p_reference_id: captureId,
-      p_creator_user_id: charge.creator_id,
-      p_currency: charge.currency.toUpperCase(),
-      p_payment_method_type: 'paypal',
-    });
-    if (revenueErr) console.error('[paypal finalize][request_room] insert_platform_revenue:', revenueErr);
-  } catch (err) {
-    console.error('[paypal finalize][request_room] insert_platform_revenue:', err);
-  }
-
-  return { ok: true };
+    'finalizePayPalCharge',
+  );
 }
 
 /** Mirrors recordContentSaleFromPaymentIntent in content-purchase-payment-intent-webhook.ts. */
