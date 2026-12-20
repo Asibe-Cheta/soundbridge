@@ -105,29 +105,18 @@ test('a wallet hiccup is retried', async () => {
   assertOneSale(db);
 });
 
-test('full refund: creator gives back the credit, buyer wallet untouched, access and fee removed', async () => {
+// Taking the money back is tested against Postgres in db/payment-reversals.db.test.ts.
+test('full refund: access and sales counts removed once, and no money moved here', async () => {
   const db = fakeContentSalesDb();
   await webhook(db.client, payment());
   const results = await Promise.all([refund(db.client, chargeFor('pi_1')), refund(db.client, chargeFor('pi_1'))]);
   assert.deepEqual(results.sort(), ['already_refunded', 'refunded']);
   assert.equal(await refund(db.client, chargeFor('pi_1')), 'already_refunded');
   assert.equal(db.tables.content_purchases[0].status, 'refunded');
-  assert.equal(db.balance('creator'), 0);
-  assert.equal(db.balance('buyer'), 0);
-  assert.equal(db.feeCents(), 0);
+  assert.equal(db.tables.wallet_transactions.length, 1);
+  assert.equal(db.tables.platform_revenue.length, 1);
   assert.equal(db.tables.audio_tracks[0].total_sales_count, 0);
   assert.equal(db.tables.audio_tracks[0].total_revenue, 0);
-});
-
-test('a refund that cannot reach the wallet throws, and the retry completes it once', async () => {
-  const failures = { wallet: 0 };
-  const db = fakeContentSalesDb(failures);
-  await webhook(db.client, payment());
-  failures.wallet = 1;
-  await assert.rejects(refund(db.client, chargeFor('pi_1')));
-  assert.equal(db.tables.content_purchases[0].status, 'completed');
-  assert.equal(await refund(db.client, chargeFor('pi_1')), 'refunded');
-  assert.equal(db.balance('creator'), 0);
 });
 
 test('partial refunds and refunds of other payments change nothing', async () => {
@@ -146,13 +135,13 @@ test('a refunded buyer can buy again, but cannot reuse a refunded payment', asyn
 
   assert.equal((await browser(db.client, payment('pi_2'))).ok, true);
   assert.equal(db.tables.content_purchases[0].transaction_id, 'pi_2');
-  assert.equal(db.balance('creator'), 1.7);
+  assert.equal(db.tables.wallet_transactions.length, 2);
 
   await refund(db.client, chargeFor('pi_2'));
   assert.equal((await browser(db.client, payment('pi_1'))).ok, false);
   assert.equal((await browser(db.client, payment('pi_3', { latest_charge: { refunded: true } }))).ok, false);
   assert.equal(db.tables.content_purchases[0].status, 'refunded');
-  assert.equal(db.balance('creator'), 0);
+  assert.equal(db.tables.wallet_transactions.length, 2);
 });
 
 test('a second payment for something already owned is reported as a double charge', async () => {

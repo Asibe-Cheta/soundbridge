@@ -4,7 +4,7 @@ import { stripe } from '@/src/lib/stripe';
 import { createClient } from '@supabase/supabase-js';
 import Stripe from 'stripe';
 import { recordContentSaleFromPaymentIntent } from '@/src/lib/content-purchase-payment-intent-webhook';
-import { refundContentSale } from '@/src/lib/content-sale';
+import { syncStripeRefunds } from '@/src/lib/payment-reversals';
 import { finalizeTipFromSucceededPaymentIntent } from '@/src/lib/tip-payment-intent-webhook';
 import { finalizeRequestRoomFromSucceededPaymentIntent } from '@/src/lib/request-room-payment-intent-webhook';
 
@@ -83,7 +83,12 @@ export async function POST(request: NextRequest) {
         break;
 
       case 'charge.refunded':
-        await refundContentSale(supabase, event.data.object as Stripe.Charge);
+        try {
+          await syncStripeRefunds(supabase, stripe, (event.data.object as Stripe.Charge).id);
+        } catch (refundError) {
+          console.error('[payments webhook] refund not recorded:', refundError);
+          return NextResponse.json({ error: 'Refund not recorded' }, { status: 500, headers: corsHeaders });
+        }
         break;
 
       default:
