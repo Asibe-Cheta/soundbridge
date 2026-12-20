@@ -79,6 +79,8 @@ export async function POST(request: NextRequest) {
     const result = await finalizePayPalCharge(service, pendingCharge as PayPalPendingCharge, captureId);
     if (!result.ok) {
       console.error('[paypal webhook] finalize failed:', result.reason, orderId);
+      // Only Request Room payments set retry. PayPal sends the event again after an error.
+      if (result.retry) return NextResponse.json({ error: 'Payment not credited' }, { status: 500 });
     }
 
     return NextResponse.json({ received: true });
