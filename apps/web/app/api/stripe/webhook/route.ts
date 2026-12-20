@@ -25,6 +25,8 @@ import {
   isRequestRoomTipPaymentIntent,
 } from '@/src/lib/request-room-payment-intent-webhook';
 import { handleStripeDispute, syncStripeRefunds } from '@/src/lib/payment-reversals';
+import { finalizeTicketPurchase, isRefunded, isTicketPaymentIntent } from '@/src/lib/ticket-purchase';
+import { followUpTicketPurchase } from '@/src/lib/ticket-purchase-followup';
 import { markEarlyAdopterConverted } from '@/src/lib/early-adopter-conversion';
 import { recordReferralConversion } from '@/src/lib/partner-referrals';
 import { hasManualPermanentSubscriptionGrant } from '@/src/lib/revenuecat-entitlements';
@@ -184,6 +186,10 @@ export async function POST(request: NextRequest) {
         } else if (isContentSalePaymentIntent(piSucceeded)) {
           // Throws if the sale was not saved, so Stripe gets a 500 and sends it again.
           await recordContentSaleFromPaymentIntent(piSucceeded, supabase);
+        } else if (isTicketPaymentIntent(piSucceeded) && !(await isRefunded(stripe, piSucceeded))) {
+          // Throws if a paid ticket was not saved, so Stripe gets a 500 and sends it again.
+          const purchase = await finalizeTicketPurchase(supabase, stripe, piSucceeded);
+          if (purchase.created) await followUpTicketPurchase(supabase, purchase.tickets, piSucceeded.amount / 100);
         }
         break;
       }
