@@ -312,8 +312,8 @@ async function notifySale(service: SupabaseClient, sale: ContentSale): Promise<v
 export type RefundResult = 'refunded' | 'already_refunded' | 'partial_ignored' | 'not_a_content_sale';
 
 /**
- * Full refund: the buyer loses access and the creator gives back exactly what they were credited.
- * Partial refunds change nothing here and are logged for a person to handle.
+ * Full refund or lost dispute: the buyer loses access and the sales counts go down. The money side
+ * (creator wallet, platform fee) is done by record_payment_reversal, see payment-reversals.ts.
  * Throws if it could not finish, so the webhook can answer with an error and Stripe tries again.
  */
 export async function refundContentSale(service: SupabaseClient, charge: Stripe.Charge): Promise<RefundResult> {
@@ -322,13 +322,9 @@ export async function refundContentSale(service: SupabaseClient, charge: Stripe.
 
   const purchase = await findPurchaseByTransaction(service, transactionId);
   if (!purchase) return 'not_a_content_sale';
+  if (!charge.refunded) return 'partial_ignored';
 
-  if (!charge.refunded) {
-    console.warn('[content-sale] partial refund, needs a person:', transactionId);
-    return 'partial_ignored';
-  }
-
-  // Only one caller can move the row from completed to refunded, so the steps below run once.
+  // Only one caller can move the row from completed to refunded, so the counts change once.
   const { data: claimed, error: claimError } = await service
     .from('content_purchases')
     .update({ status: 'refunded' })
@@ -340,64 +336,6 @@ export async function refundContentSale(service: SupabaseClient, charge: Stripe.
   if (claimError) throw claimError;
   if (!claimed) return 'already_refunded';
 
-  try {
-    await debitCreator(service, transactionId, charge.id);
-  } catch (error) {
-    // Undo the claim so Stripe's retry does the whole refund. The debit itself cannot repeat.
-    await service.from('content_purchases').update({ status: 'completed' }).eq('id', purchase.id);
-    throw error;
-  }
-
-  await reversePlatformRevenue(service, transactionId, charge.id);
   await bumpSalesCounts(service, purchase.content_type, purchase.content_id, -1, Number(purchase.price_paid));
   return 'refunded';
-}
-
-async function debitCreator(service: SupabaseClient, transactionId: string, chargeId: string): Promise<void> {
-  // Take back what was really credited, from whoever was credited. No credit means nothing to take back.
-  const { data: credit, error } = await service
-    .from('wallet_transactions')
-    .select('user_id, amount, currency')
-    .eq('reference_id', transactionId)
-    .eq('transaction_type', 'content_sale')
-    .maybeSingle();
-  if (error) throw error;
-  if (!credit) {
-    console.warn('[content-sale] refund of a sale that was never credited:', transactionId);
-    return;
-  }
-
-  const { error: debitError } = await service.rpc('add_wallet_transaction', {
-    user_uuid: credit.user_id,
-    transaction_type: 'refund',
-    amount: -Number(credit.amount),
-    description: 'Refund: Content purchase',
-    reference_id: chargeId,
-    p_currency: credit.currency,
-    p_stripe_payment_intent_id: transactionId,
-  });
-  if (debitError) throw debitError;
-}
-
-async function reversePlatformRevenue(service: SupabaseClient, transactionId: string, chargeId: string): Promise<void> {
-  const { data: revenue } = await service
-    .from('platform_revenue')
-    .select('*')
-    .eq('stripe_payment_intent_id', transactionId)
-    .maybeSingle();
-  if (!revenue) return;
-  const { error } = await service.rpc('insert_platform_revenue', {
-    p_charge_type: revenue.charge_type,
-    p_gross_amount: -revenue.gross_amount,
-    p_platform_fee_amount: -revenue.platform_fee_amount,
-    p_platform_fee_percent: revenue.platform_fee_percent,
-    p_creator_payout_amount: -revenue.creator_payout_amount,
-    // The charge id keeps this row unique: the function allows one row per id.
-    p_stripe_payment_intent_id: chargeId,
-    p_reference_id: revenue.reference_id,
-    p_creator_user_id: revenue.creator_user_id,
-    p_currency: revenue.currency,
-    p_payment_method_type: revenue.payment_method_type,
-  });
-  if (error) console.error('[content-sale] platform revenue not reversed:', transactionId, error);
 }

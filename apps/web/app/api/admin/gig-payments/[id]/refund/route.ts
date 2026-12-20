@@ -5,6 +5,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/src/lib/admin-auth';
 import { stripe } from '@/src/lib/stripe';
+import { syncStripeRefunds } from '@/src/lib/payment-reversals';
 import { sendExpoPush } from '@/src/lib/push-notifications';
 
 const CORS = {
@@ -23,8 +24,6 @@ export async function POST(
   }
   const { id: projectId } = await params;
   const service = admin.serviceClient;
-  const body = await request.json().catch(() => ({}));
-  const reason = body.reason ?? 'Refund by admin';
 
   const { data: project, error: projErr } = await service
     .from('opportunity_projects')
@@ -37,36 +36,25 @@ export async function POST(
   }
 
   const piId = project.stripe_payment_intent_id;
+  let refundedCharge: string | undefined;
   if (piId && stripe) {
     try {
-      await stripe.refunds.create({ payment_intent: piId, reason: 'requested_by_customer' });
+      const refund = await stripe.refunds.create({ payment_intent: piId, reason: 'requested_by_customer' });
+      refundedCharge = typeof refund.charge === 'string' ? refund.charge : refund.charge?.id;
     } catch (e) {
       console.error('refund Stripe:', e);
       return NextResponse.json({ error: 'Stripe refund failed' }, { status: 500, headers: CORS });
+    }
+    // Takes the money back from the creator once. If this fails, the Stripe webhook does it.
+    if (refundedCharge) {
+      await syncStripeRefunds(service, stripe, refundedCharge).catch((e) => console.error('refund ledger:', e));
     }
   }
 
   await service.from('opportunity_posts').update({ payment_status: 'refunded', updated_at: new Date().toISOString() }).eq('id', project.opportunity_id);
   await service.from('opportunity_projects').update({ updated_at: new Date().toISOString() }).eq('id', projectId);
 
-  const amount = Number(project.creator_payout_amount);
   const currency = (project.currency || 'GBP').toString().toUpperCase().slice(0, 3);
-  const { data: wallet } = await service.from('user_wallets').select('id, balance').eq('user_id', project.creator_user_id).eq('currency', currency).maybeSingle();
-  if (wallet?.id && Number(wallet.balance) >= amount) {
-    await service.from('wallet_transactions').insert({
-      wallet_id: wallet.id,
-      user_id: project.creator_user_id,
-      transaction_type: 'gig_refund',
-      amount: -amount,
-      currency,
-      description: `Gig refund — "${project.title}"`,
-      reference_type: 'opportunity_project',
-      reference_id: projectId,
-      status: 'completed',
-      metadata: { admin_refund: true, reason },
-    });
-    await service.from('user_wallets').update({ balance: Number(wallet.balance) - amount, updated_at: new Date().toISOString() }).eq('id', wallet.id);
-  }
 
   const { data: gig } = await service.from('opportunity_posts').select('user_id').eq('id', project.opportunity_id).single();
   const requesterUserId = gig?.user_id;

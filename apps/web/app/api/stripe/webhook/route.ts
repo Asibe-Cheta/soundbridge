@@ -24,7 +24,7 @@ import {
   finalizeRequestRoomFromSucceededPaymentIntent,
   isRequestRoomTipPaymentIntent,
 } from '@/src/lib/request-room-payment-intent-webhook';
-import { refundContentSale } from '@/src/lib/content-sale';
+import { handleStripeDispute, syncStripeRefunds } from '@/src/lib/payment-reversals';
 import { markEarlyAdopterConverted } from '@/src/lib/early-adopter-conversion';
 import { recordReferralConversion } from '@/src/lib/partner-referrals';
 import { hasManualPermanentSubscriptionGrant } from '@/src/lib/revenuecat-entitlements';
@@ -141,12 +141,24 @@ export async function POST(request: NextRequest) {
         const charge = event.data.object as any;
         await handleRefundProcessed(charge, supabase);
         // Throws on failure, so Stripe gets a 500 and sends the refund again.
-        await refundContentSale(supabase, charge);
+        await syncStripeRefunds(supabase, stripe, charge.id);
         break;
 
       case 'refund.created':
-        const refund = event.data.object as any;
-        await handleRefundCreated(refund, supabase);
+      case 'refund.updated':
+      case 'refund.failed': {
+        const refund = event.data.object as Stripe.Refund;
+        if (event.type === 'refund.created') await handleRefundCreated(refund, supabase);
+        const refundedCharge = typeof refund.charge === 'string' ? refund.charge : refund.charge?.id;
+        if (refundedCharge) await syncStripeRefunds(supabase, stripe, refundedCharge);
+        break;
+      }
+
+      case 'charge.dispute.created':
+      case 'charge.dispute.updated':
+      case 'charge.dispute.funds_withdrawn':
+      case 'charge.dispute.closed':
+        await handleStripeDispute(supabase, stripe, event.data.object as Stripe.Dispute);
         break;
 
       case 'payment_intent.succeeded': {
