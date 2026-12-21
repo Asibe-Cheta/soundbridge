@@ -32,7 +32,7 @@ export async function GET(
     // Verify user is the event creator
     const { data: event, error: eventError } = await supabase
       .from('events')
-      .select('id, title, creator_id, price_gbp, price_ngn, max_attendees, current_attendees')
+      .select('id, title, creator_id, price_gbp, price_ngn, price_ghs, max_attendees, current_attendees')
       .eq('id', eventId)
       .single();
 
@@ -67,8 +67,8 @@ export async function GET(
         organizer_amount,
         user_id,
         profiles:user_id (
-          full_name,
-          email
+          display_name,
+          username
         )
       `)
       .eq('event_id', eventId)
@@ -84,20 +84,26 @@ export async function GET(
 
     // Calculate statistics
     const activeTickets = tickets?.filter(t => t.status === 'active' || t.status === 'used') || [];
-    const totalRevenue = activeTickets.reduce((sum, t) => sum + (t.organizer_amount || 0), 0);
     const totalTicketsSold = activeTickets.reduce((sum, t) => sum + (t.quantity || 1), 0);
     const refundedTickets = tickets?.filter(t => t.status === 'refunded') || [];
-    const totalRefunded = refundedTickets.reduce((sum, t) => sum + (t.amount_paid || 0), 0);
 
-    // Determine primary currency
-    const primaryCurrency = event.price_gbp && event.price_gbp > 0 ? 'GBP' : 'NGN';
+    // One event can sell in several currencies, and those must never be added together.
+    // Amounts are stored in pounds, naira or cedis, not in pence.
+    const fallbackCurrency = event.price_gbp > 0 ? 'GBP' : event.price_ngn > 0 ? 'NGN' : event.price_ghs > 0 ? 'GHS' : 'GBP';
+    const totalsByCurrency = (rows: Array<{ currency: string }>, field: 'organizer_amount' | 'amount_paid') => {
+      const minor: Record<string, number> = {};
+      for (const row of rows as any[]) {
+        minor[row.currency] = (minor[row.currency] ?? 0) + Math.round(Number(row[field]) * 100);
+      }
+      if (rows.length === 0) minor[fallbackCurrency] = 0;
+      return Object.entries(minor).map(([currency, total]) => ({ currency, amount: total / 100 }));
+    };
 
     // Format tickets for response
-    const formattedTickets = tickets?.map(ticket => ({
+    const formattedTickets = tickets?.map((ticket: any) => ({
       id: ticket.id,
       ticket_code: ticket.ticket_code,
-      buyer_name: ticket.profiles?.full_name || 'Unknown',
-      buyer_email: ticket.profiles?.email || '',
+      buyer_name: ticket.profiles?.display_name || ticket.profiles?.username || 'Unknown',
       quantity: ticket.quantity,
       amount_paid: ticket.amount_paid,
       currency: ticket.currency,
@@ -118,11 +124,10 @@ export async function GET(
         },
         statistics: {
           total_tickets_sold: totalTicketsSold,
-          total_revenue: totalRevenue, // In smallest currency unit (pence/kobo)
-          total_refunded: totalRefunded,
+          revenue: totalsByCurrency(activeTickets, 'organizer_amount'),
+          refunded: totalsByCurrency(refundedTickets, 'amount_paid'),
           active_tickets: activeTickets.length,
           refunded_tickets: refundedTickets.length,
-          currency: primaryCurrency,
           remaining_capacity: event.max_attendees ? event.max_attendees - totalTicketsSold : null,
         },
         tickets: formattedTickets,
