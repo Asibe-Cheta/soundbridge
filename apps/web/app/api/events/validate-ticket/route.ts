@@ -51,14 +51,22 @@ export async function POST(request: NextRequest) {
         user:profiles!purchased_event_tickets_user_id_fkey(
           id,
           display_name,
-          username,
-          email
+          username
         )
       `)
-      .eq('ticket_code', ticketCode)
-      .single();
+      .eq('ticket_code', String(ticketCode).trim())
+      .maybeSingle();
 
-    if (ticketError || !ticket) {
+    // A fault on our side must never be shown at the door as a bad ticket.
+    if (ticketError) {
+      console.error('Error looking up ticket:', ticketError);
+      return NextResponse.json(
+        { error: 'Could not check this ticket. Please try again.' },
+        { status: 500, headers: corsHeaders }
+      );
+    }
+
+    if (!ticket) {
       return NextResponse.json(
         {
           valid: false,
@@ -107,41 +115,61 @@ export async function POST(request: NextRequest) {
       process.env.SUPABASE_SERVICE_ROLE_KEY!
     );
 
-    // If ticket is not yet used, mark it as used (first-time scan)
-    let isFirstScan = false;
-    if (ticket.status === 'active') {
-      isFirstScan = true;
-      const { error: updateError } = await supabaseAdmin
-        .from('purchased_event_tickets')
-        .update({
-          status: 'used',
-          used_at: new Date().toISOString(),
-          validated_by: user.id,
-        })
-        .eq('id', ticket.id);
+    // Only one scan can turn an active ticket into a used one, even if two happen together.
+    const { data: claimed, error: updateError } = await supabaseAdmin
+      .from('purchased_event_tickets')
+      .update({
+        status: 'used',
+        used_at: new Date().toISOString(),
+        validated_by: user.id,
+      })
+      .eq('id', ticket.id)
+      .eq('status', 'active')
+      .select('status, used_at')
+      .maybeSingle();
 
-      if (updateError) {
-        console.error('Error updating ticket status:', updateError);
-        // Continue even if update fails
+    // Not saved means the ticket could be used again, so do not let anyone in on it.
+    if (updateError) {
+      console.error('Error updating ticket status:', updateError);
+      return NextResponse.json(
+        { error: 'Could not check this ticket. Please try again.' },
+        { status: 500, headers: corsHeaders }
+      );
+    }
+
+    let current = claimed;
+    if (!current) {
+      const { data: latest, error: latestError } = await supabaseAdmin
+        .from('purchased_event_tickets')
+        .select('status, used_at')
+        .eq('id', ticket.id)
+        .single();
+      if (latestError) {
+        console.error('Error re-reading ticket:', latestError);
+        return NextResponse.json(
+          { error: 'Could not check this ticket. Please try again.' },
+          { status: 500, headers: corsHeaders }
+        );
       }
+      current = latest;
     }
 
     // Format response
     return NextResponse.json(
       {
-        valid: true,
+        valid: Boolean(claimed),
+        already_used: !claimed && current.status === 'used',
         ticket: {
           id: ticket.id,
           event_id: ticket.event_id,
           ticket_code: ticket.ticket_code,
           quantity: ticket.quantity,
-          status: isFirstScan ? 'used' : ticket.status,
+          status: current.status,
           purchase_date: ticket.purchase_date,
-          used_at: isFirstScan ? new Date().toISOString() : ticket.used_at,
+          used_at: current.used_at,
           user: ticket.user ? {
             id: ticket.user.id,
             display_name: ticket.user.display_name || ticket.user.username,
-            email: ticket.user.email,
           } : null,
           event: ticket.event ? {
             id: ticket.event.id,
@@ -150,9 +178,11 @@ export async function POST(request: NextRequest) {
             location: ticket.event.location,
           } : null,
         },
-        message: isFirstScan 
-          ? 'Valid ticket - Entry granted' 
-          : `Ticket already scanned at ${ticket.used_at ? new Date(ticket.used_at).toLocaleString() : 'unknown time'}`,
+        message: claimed
+          ? 'Valid ticket - Entry granted'
+          : current.status === 'used'
+            ? `Ticket already used${current.used_at ? ` at ${new Date(current.used_at).toISOString().slice(0, 16).replace('T', ' ')} UTC` : ''}`
+            : `Ticket is ${current.status}`,
       },
       { headers: corsHeaders }
     );
