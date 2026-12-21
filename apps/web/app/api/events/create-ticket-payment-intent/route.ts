@@ -47,9 +47,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (quantity < 1) {
+    if (!Number.isInteger(quantity) || quantity < 1) {
       return NextResponse.json(
-        { error: 'Quantity must be at least 1' },
+        { error: 'Quantity must be a whole number, at least 1' },
         { status: 400, headers: corsHeaders }
       );
     }
@@ -61,6 +61,7 @@ export async function POST(request: NextRequest) {
         id,
         title,
         event_date,
+        status,
         creator_id,
         price_gbp,
         price_ngn,
@@ -77,6 +78,10 @@ export async function POST(request: NextRequest) {
         { error: 'Event not found' },
         { status: 404, headers: corsHeaders }
       );
+    }
+
+    if (event.status === 'cancelled' || event.status === 'completed') {
+      return NextResponse.json({ error: 'Tickets are not on sale for this event' }, { status: 400, headers: corsHeaders });
     }
 
     // If a tier was selected, price comes from that tier (with any active discount

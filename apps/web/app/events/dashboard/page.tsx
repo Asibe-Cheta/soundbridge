@@ -14,6 +14,9 @@ import { EventAnalyticsPanel } from '../../../src/components/events/EventAnalyti
 import { useSubscription } from '../../../src/hooks/useSubscription';
 import { fetchWithSupabaseAuth } from '../../../src/lib/fetch-with-supabase-auth';
 
+const formatTicketMoney = ({ currency, amount }: { currency: string; amount: number }) =>
+  Number(amount).toLocaleString('en-GB', { style: 'currency', currency, currencyDisplay: 'narrowSymbol' });
+
 export default function EventDashboardPage() {
   const { user, signOut } = useAuth();
   const { data: subscriptionData } = useSubscription();
@@ -1185,11 +1188,10 @@ export default function EventDashboardPage() {
                         <span style={{ color: '#999' }}>Total Revenue</span>
                       </div>
                       <p style={{ margin: 0, fontWeight: 'bold', color: '#22C55E' }}>
-                        {ticketSalesData.statistics.currency === 'GBP' ? '£' : '₦'}
-                        {(ticketSalesData.statistics.total_revenue / 100).toFixed(2)}
+                        {ticketSalesData.statistics.revenue.map(formatTicketMoney).join(' + ')}
                       </p>
                       <p style={{ margin: '0.25rem 0 0 0', color: '#666' }}>
-                        After 5% platform fee
+                        After platform fee
                       </p>
                     </div>
 
@@ -1213,8 +1215,7 @@ export default function EventDashboardPage() {
                           {ticketSalesData.statistics.refunded_tickets}
                         </p>
                         <p style={{ margin: '0.25rem 0 0 0', color: '#666' }}>
-                          {ticketSalesData.statistics.currency === 'GBP' ? '£' : '₦'}
-                          {(ticketSalesData.statistics.total_refunded / 100).toFixed(2)}
+                          {ticketSalesData.statistics.refunded.map(formatTicketMoney).join(' + ')}
                         </p>
                       </div>
                     )}
@@ -1236,7 +1237,6 @@ export default function EventDashboardPage() {
                             <tr style={{ borderBottom: '2px solid rgba(255, 255, 255, 0.1)' }}>
                               <th style={{ padding: '1rem', textAlign: 'left', color: '#999' }}>Ticket Code</th>
                               <th style={{ padding: '1rem', textAlign: 'left', color: '#999' }}>Buyer</th>
-                              <th style={{ padding: '1rem', textAlign: 'left', color: '#999' }}>Email</th>
                               <th style={{ padding: '1rem', textAlign: 'right', color: '#999' }}>Amount</th>
                               <th style={{ padding: '1rem', textAlign: 'center', color: '#999' }}>Status</th>
                               <th style={{ padding: '1rem', textAlign: 'left', color: '#999' }}>Date</th>
@@ -1251,12 +1251,8 @@ export default function EventDashboardPage() {
                                 <td style={{ padding: '1rem', color: '#fff' }}>
                                   {ticket.buyer_name}
                                 </td>
-                                <td style={{ padding: '1rem', color: '#999' }}>
-                                  {ticket.buyer_email}
-                                </td>
                                 <td style={{ padding: '1rem', textAlign: 'right', color: '#22C55E', fontWeight: '600' }}>
-                                  {ticket.currency === 'GBP' ? '£' : '₦'}
-                                  {(ticket.organizer_amount / 100).toFixed(2)}
+                                  {formatTicketMoney({ currency: ticket.currency, amount: ticket.organizer_amount })}
                                 </td>
                                 <td style={{ padding: '1rem', textAlign: 'center' }}>
                                   <span style={{
