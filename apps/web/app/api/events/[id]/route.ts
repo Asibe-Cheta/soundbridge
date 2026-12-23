@@ -412,7 +412,7 @@ export async function DELETE(
     // Verify user owns the event
     const { data: existingEvent, error: fetchError } = await supabase
       .from('events')
-      .select('creator_id, event_date')
+      .select('creator_id, event_date, status')
       .eq('id', resolvedParams.id)
       .single();
 
@@ -448,7 +448,7 @@ export async function DELETE(
 
     const refuse = () => NextResponse.json(
       {
-        error: eventHasTicketsMessage(existingEvent.event_date),
+        error: eventHasTicketsMessage(existingEvent.event_date, new Date(), existingEvent.status),
         code: EVENT_HAS_TICKETS_CODE,
         purchasedTicketsCount: ticketCount ?? undefined,
       },

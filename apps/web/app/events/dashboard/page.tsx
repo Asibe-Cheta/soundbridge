@@ -11,6 +11,7 @@ import { eventService } from '../../../src/lib/event-service';
 import type { Event } from '../../../src/lib/types/event';
 import { Calendar, MapPin, Clock, Users, Star, Edit, Trash2, Eye, CheckCircle, AlertCircle, ArrowLeft, Plus, Search, Loader2, Music, DollarSign, LogOut, User, Upload, Bell, Settings, Home, Menu, Ticket, Bookmark } from 'lucide-react';
 import { EventAnalyticsPanel } from '../../../src/components/events/EventAnalyticsPanel';
+import { CancelEventDialog } from '../../../src/components/events/CancelEventDialog';
 import { useSubscription } from '../../../src/hooks/useSubscription';
 import { fetchWithSupabaseAuth } from '../../../src/lib/fetch-with-supabase-auth';
 
@@ -41,6 +42,8 @@ export default function EventDashboardPage() {
   const [selectedEventForTickets, setSelectedEventForTickets] = useState<string | null>(null);
   const [ticketSalesData, setTicketSalesData] = useState<any>(null);
   const [loadingTickets, setLoadingTickets] = useState(false);
+  const [eventToCancel, setEventToCancel] = useState<{ id: string; title: string } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const tabs = [
     { id: 'attending', label: 'Attending', icon: Users },
@@ -850,6 +853,13 @@ export default function EventDashboardPage() {
           </div>
 
           {/* Error Display */}
+          {notice && (
+            <div role="status" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '1rem', background: 'rgba(34, 197, 94, 0.12)', border: '1px solid rgba(34, 197, 94, 0.35)', borderRadius: '8px', color: '#86efac', marginBottom: '1rem' }}>
+              <CheckCircle size={16} />
+              <span>{notice}</span>
+            </div>
+          )}
+
           {error && (
             <div style={{
               display: 'flex',
@@ -1030,6 +1040,27 @@ export default function EventDashboardPage() {
                             <Ticket size={14} />
                             Ticket Sales
                           </button>
+                          {(event as { status?: string }).status === 'cancelled' ? (
+                            <p style={{ textAlign: 'center', color: '#f87171', fontWeight: 600, margin: '0 0 0.5rem' }}>Cancelled</p>
+                          ) : new Date(event.event_date) > new Date() && (
+                            <button
+                              onClick={() => { setNotice(null); setEventToCancel({ id: event.id, title: event.title }); }}
+                              className="btn-secondary"
+                              style={{
+                                width: '100%',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: '0.25rem',
+                                background: 'rgba(245, 158, 11, 0.15)',
+                                color: '#f59e0b',
+                                marginBottom: '0.5rem'
+                              }}
+                            >
+                              <AlertCircle size={14} />
+                              Cancel event
+                            </button>
+                          )}
                           <button
                             onClick={() => handleDeleteEvent(event.id)}
                             className="btn-secondary"
@@ -1066,6 +1097,21 @@ export default function EventDashboardPage() {
           )}
         </section>
 
+        {eventToCancel && (
+          <CancelEventDialog
+            event={eventToCancel}
+            onClose={() => setEventToCancel(null)}
+            onCancelled={(message) => {
+              const id = eventToCancel.id;
+              const mark = (list: Event[]) => list.map(e => (e.id === id ? { ...e, status: 'cancelled' } as Event : e));
+              setCreatedEvents(mark);
+              setPastEvents(mark);
+              setEventToCancel(null);
+              setNotice(message);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        )}
         <Footer />
       </main>
 

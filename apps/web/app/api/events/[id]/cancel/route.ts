@@ -20,7 +20,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const eventId = (await params).id;
     const reason = (await request.json().catch(() => ({})))?.cancellationReason;
     if (typeof reason !== 'string' || !Object.hasOwn(CANCELLATION_REASONS, reason)) {
-      return NextResponse.json({ error: 'Choose a cancellationReason', allowed: Object.keys(CANCELLATION_REASONS) }, { status: 400 });
+      return NextResponse.json({ error: 'Please choose why you are cancelling.', allowed: Object.keys(CANCELLATION_REASONS) }, { status: 400 });
     }
     if (!stripe) return NextResponse.json({ error: 'Payment system not configured' }, { status: 500 });
 
@@ -32,7 +32,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       .maybeSingle();
     if (eventError) throw new Error(eventError.message);
     if (!event) return NextResponse.json({ error: 'Event not found' }, { status: 404 });
-    if (event.creator_id !== user.id) return NextResponse.json({ error: 'Unauthorized - Not event organizer' }, { status: 403 });
+    if (event.creator_id !== user.id) return NextResponse.json({ error: 'Only the organiser can cancel this event.' }, { status: 403 });
+    // A finished event is not refunded from here: that needs a person to look at it.
+    // A cancelled event can be sent again, to retry refunds that failed.
+    if (event.status !== 'cancelled' && new Date(event.event_date).getTime() < Date.now()) {
+      return NextResponse.json({ error: 'This event has already taken place, so it can’t be cancelled. If something went wrong, email contact@soundbridge.live.' }, { status: 400 });
+    }
 
     // Only one request wins this, so buyers are told once even if the button is pressed twice.
     const { data: cancelled, error: cancelError } = await service
@@ -67,7 +72,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     });
   } catch (error) {
     console.error('[event-cancel]', error);
-    return NextResponse.json({ error: 'Failed to cancel event and process refunds' }, { status: 500 });
+    return NextResponse.json({ error: 'Could not cancel this event. Please try again, or email contact@soundbridge.live.' }, { status: 500 });
   }
 }
 
