@@ -40,7 +40,7 @@ test('an event with sold tickets is never deleted, and the organiser is told why
   assert.doesNotMatch(past.error, /endpoint/i);
 
   eventDate = '2099-01-01T10:00:00Z';
-  assert.match((await del()).error, /refund every buyer/);
+  assert.match((await del()).error, /refund your buyers/);
   assert.equal(deleted, 0);
 
   tickets = 0;

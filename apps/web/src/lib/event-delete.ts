@@ -5,7 +5,7 @@ export function eventHasTicketsMessage(eventDate: string | null | undefined, now
   const isPast = eventDate ? new Date(eventDate).getTime() < now.getTime() : false;
   return isPast
     ? 'Tickets were sold for this event, so it can’t be deleted. It stays in your past events as a record of your sales.'
-    : 'People have bought tickets for this event, so it can’t be deleted. To call it off, email contact@soundbridge.live and we’ll cancel it and refund every buyer.';
+    : 'People have bought tickets for this event, so it can’t be deleted. To call it off, email contact@soundbridge.live and we’ll help you cancel it and refund your buyers.';
 }
 
 export function isEventHasTicketsError(error: { message?: string } | null | undefined): boolean {

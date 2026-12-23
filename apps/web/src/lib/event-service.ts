@@ -206,7 +206,8 @@ export class EventService {
 
       const events = data?.map(event => ({
         ...event,
-        attendeeCount: event.attendees?.[0]?.count || 0,
+        // Ticket buyers count too: current_attendees adds both, as the phone app shows.
+        attendeeCount: event.current_attendees ?? event.attendees?.[0]?.count ?? 0,
         formattedDate: this.formatEventDate(event.event_date),
         formattedPrice: this.formatPrice(event.price_gbp, event.price_ngn),
         isFeatured: this.isFeaturedEvent(event),
