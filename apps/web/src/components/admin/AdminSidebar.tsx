@@ -41,6 +41,7 @@ import {
   Vote,
   Wallet,
   X,
+  KeyRound,
 } from 'lucide-react';
 import { useTheme } from '@/src/contexts/ThemeContext';
 import { useAdminRole } from '@/src/hooks/useAdminRole';
@@ -80,6 +81,7 @@ const NAV_ITEMS = [
   { href: '/admin/surveys/notifications', label: 'Surveys', icon: ClipboardList },
   { href: '/admin/product/growth-retention', label: 'Growth & Retention', icon: LineChart },
   { href: '/admin/product/engagement', label: 'Engagement', icon: Activity },
+  { href: '/admin/security', label: 'Security', icon: KeyRound },
 ] as const;
 
 const STORAGE_KEY = 'admin-sidebar-collapsed';

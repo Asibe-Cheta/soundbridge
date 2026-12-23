@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin, isAdminAccessDenied } from '@/src/lib/admin-auth';
 import { SendGridService } from '@/src/lib/sendgrid-service';
 import { PlainTextEmailService } from '@/src/lib/plain-text-email-service';
+import { requireRecentAdminCode } from '@/src/lib/admin-mfa';
 
 export async function GET(
   request: NextRequest,
@@ -141,6 +142,10 @@ export async function POST(
     const adminCheck = await requireAdmin(request);
     if (isAdminAccessDenied(adminCheck)) {
       return NextResponse.json({ error: adminCheck.error }, { status: adminCheck.status });
+    }
+    const recentCode = await requireRecentAdminCode(adminCheck, 'user_ban_role_status');
+    if (recentCode.ok === false) {
+      return NextResponse.json({ error: recentCode.error, action: recentCode.action }, { status: recentCode.status });
     }
 
     const { userId } = await params;

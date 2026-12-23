@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import SignatureCanvas from 'react-signature-canvas';
 import { CheckCircle2 } from 'lucide-react';
 import { renderAgreementText } from '@/src/lib/role-agreement-text';
+import { AdminCodePrompt } from '@/src/components/admin/AdminCodePrompt';
 
 interface RoleAgreementClientProps {
   slug: string;
@@ -387,6 +388,8 @@ export function RoleAgreementClient({
 
   return (
     <article className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-5 shadow-sm sm:p-8">
+      {/* SB-5: same admin code box as the admin pages, for the countersign step. */}
+      {isAdmin && <AdminCodePrompt />}
       <header className="mb-8 text-center">
         <div className="mb-4 flex justify-center">
           <Image

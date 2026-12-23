@@ -5,6 +5,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getSupabaseRouteClient } from '@/src/lib/api-auth';
+import { checkAdminSessionCode } from '@/src/lib/admin-auth';
 
 export async function GET(request: NextRequest) {
   try {
@@ -24,7 +25,7 @@ export async function GET(request: NextRequest) {
     
     // Use unified auth helper that supports both Bearer tokens and cookies
     // This is more resilient to cookie sync delays on mobile
-    const { user, error: authError } = await getSupabaseRouteClient(request, true);
+    const { user, error: authError, accessToken } = await getSupabaseRouteClient(request, true);
     if (authError || !user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
@@ -38,6 +39,12 @@ export async function GET(request: NextRequest) {
 
     if (!userRole || !['admin', 'super_admin', 'moderator'].includes(userRole.role)) {
       return NextResponse.json({ error: 'Forbidden - Admin access required' }, { status: 403 });
+    }
+
+    // SB-5: same role check as before; only the code requirement is added (does nothing while ADMIN_MFA_ENFORCED is off).
+    const codeDenied = await checkAdminSessionCode({ userId: user.id, serviceClient: supabase, accessToken });
+    if (codeDenied) {
+      return NextResponse.json({ error: codeDenied.error }, { status: codeDenied.status });
     }
 
     // Get query parameters

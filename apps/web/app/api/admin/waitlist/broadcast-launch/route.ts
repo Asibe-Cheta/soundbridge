@@ -8,6 +8,7 @@ import {
 } from '@/src/lib/emails/waitlist-launch-email';
 import { loadWaitlistRecipients } from '@/src/lib/waitlist-broadcast-recipients';
 import { waitlistBroadcastSecretError } from '@/src/lib/waitlist-broadcast-secret-check';
+import { requireRecentAdminCode } from '@/src/lib/admin-mfa';
 
 const ADMIN_ROLES = ['admin', 'super_admin'] as const;
 
@@ -46,6 +47,10 @@ export async function POST(request: NextRequest) {
     const adminCheck = await requireAdmin(request, ADMIN_ROLES);
     if (isAdminAccessDenied(adminCheck)) {
       return NextResponse.json({ error: adminCheck.error }, { status: adminCheck.status });
+    }
+    const recentCode = await requireRecentAdminCode(adminCheck, 'bulk_email');
+    if (recentCode.ok === false) {
+      return NextResponse.json({ error: recentCode.error, action: recentCode.action }, { status: recentCode.status });
     }
 
     const secretErr = waitlistBroadcastSecretError(request);

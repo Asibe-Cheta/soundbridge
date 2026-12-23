@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin, isAdminAccessDenied } from '@/src/lib/admin-auth';
+import { requireRecentAdminCode } from '@/src/lib/admin-mfa';
 
 export async function GET(request: NextRequest) {
   try {
@@ -154,6 +155,10 @@ export async function POST(request: NextRequest) {
     const adminCheck = await requireAdmin(request);
     if (isAdminAccessDenied(adminCheck)) {
       return NextResponse.json({ error: adminCheck.error }, { status: adminCheck.status });
+    }
+    const recentCode = await requireRecentAdminCode(adminCheck, 'user_ban_role_status');
+    if (recentCode.ok === false) {
+      return NextResponse.json({ error: recentCode.error, action: recentCode.action }, { status: recentCode.status });
     }
 
     console.log('👤 Admin User Action API called');

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { processDeletionRequest } from '@/src/lib/account-deletion';
 import { requireAdmin, isAdminAccessDenied } from '@/src/lib/admin-auth';
+import { requireRecentAdminCode } from '@/src/lib/admin-mfa';
 
 type AdminAction = 'cancel' | 'process_now';
 
@@ -74,6 +75,10 @@ export async function PATCH(request: NextRequest) {
     const adminCheck = await requireAdmin(request);
     if (isAdminAccessDenied(adminCheck)) {
       return NextResponse.json({ error: adminCheck.error }, { status: adminCheck.status });
+    }
+    const recentCode = await requireRecentAdminCode(adminCheck, 'account_deletion');
+    if (recentCode.ok === false) {
+      return NextResponse.json({ error: recentCode.error, action: recentCode.action }, { status: recentCode.status });
     }
 
     const body = await request.json();

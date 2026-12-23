@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin, isAdminAccessDenied } from '@/src/lib/admin-auth';
 import { encryptSecret, looksEncrypted } from '@/src/lib/encryption';
+import { requireRecentAdminCode } from '@/src/lib/admin-mfa';
 
 /**
  * POST /api/admin/bank-accounts/rotate-encryption
@@ -17,6 +18,10 @@ export async function POST(request: NextRequest) {
   const admin = await requireAdmin(request);
   if (isAdminAccessDenied(admin)) {
     return NextResponse.json({ error: admin.error }, { status: admin.status });
+  }
+  const recentCode = await requireRecentAdminCode(admin, 'bank_encryption_rotate');
+  if (recentCode.ok === false) {
+    return NextResponse.json({ error: recentCode.error, action: recentCode.action }, { status: recentCode.status });
   }
 
   const body = await request.json().catch(() => ({}));

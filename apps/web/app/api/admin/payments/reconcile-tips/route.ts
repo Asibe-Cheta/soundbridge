@@ -13,6 +13,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin, isAdminAccessDenied } from '@/src/lib/admin-auth';
 import { reconcileTipPaymentIntent } from '@/src/lib/tip-reconciliation';
+import { requireRecentAdminCode } from '@/src/lib/admin-mfa';
 
 const ADMIN_ROLES = ['admin', 'super_admin'] as const;
 
@@ -20,6 +21,10 @@ export async function POST(request: NextRequest) {
   const admin = await requireAdmin(request, ADMIN_ROLES);
   if (isAdminAccessDenied(admin)) {
     return NextResponse.json({ error: admin.error }, { status: admin.status });
+  }
+  const recentCode = await requireRecentAdminCode(admin, 'tip_reconcile');
+  if (recentCode.ok === false) {
+    return NextResponse.json({ error: recentCode.error, action: recentCode.action }, { status: recentCode.status });
   }
 
   let body: { payment_intent_ids?: unknown };

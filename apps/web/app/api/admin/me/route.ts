@@ -7,9 +7,11 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdminOrProductViewer, isAdminAccessDenied } from '@/src/lib/admin-auth';
+import { isAdminMfaEnforced } from '@/src/lib/admin-mfa';
 
 export async function GET(request: NextRequest) {
-  const adminCheck = await requireAdminOrProductViewer(request, 'me');
+  // Reachable before a code is entered, so the admin screen knows whether to ask for one.
+  const adminCheck = await requireAdminOrProductViewer(request, 'me', { allowWithoutCode: true });
   if (isAdminAccessDenied(adminCheck)) {
     return NextResponse.json({ error: adminCheck.error }, { status: adminCheck.status });
   }
@@ -17,5 +19,6 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({
     isAdmin: !adminCheck.isProductViewerOnly,
     isProductViewerOnly: adminCheck.isProductViewerOnly,
+    mfa: { enforced: isAdminMfaEnforced(), codeChecked: adminCheck.aal === 'aal2' },
   });
 }

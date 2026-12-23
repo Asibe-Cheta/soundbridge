@@ -6,6 +6,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin, isAdminAccessDenied } from '@/src/lib/admin-auth';
+import { requireRecentAdminCode } from '@/src/lib/admin-mfa';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -25,6 +26,10 @@ export async function POST(request: NextRequest) {
         { error: admin.error },
         { status: admin.status, headers: corsHeaders }
       );
+    }
+    const recentCode = await requireRecentAdminCode(admin, 'payout_fund_legacy');
+    if (recentCode.ok === false) {
+      return NextResponse.json({ error: recentCode.error, action: recentCode.action }, { status: recentCode.status, headers: corsHeaders });
     }
 
     const supabase = admin.serviceClient;

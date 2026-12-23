@@ -9,9 +9,33 @@ if [[ -z "$ADMIN_JWT" || -z "$API_BASE_URL" ]]; then
 fi
 BASE="${API_BASE_URL%/}"
 
+# SB-5: when admin codes are switched on (ADMIN_MFA_ENFORCED), the API refuses a token that has not
+# entered an authenticator code, and payouts also need a code from the last 10 minutes.
+check_code_required() {
+  case "$1" in
+    *mfa_enrolment_required*)
+      echo ""
+      echo "STOPPED: this admin account has no authenticator app set up, and admin codes are switched on."
+      echo "Nothing was sent. Add an authenticator on the website (Admin > Security) first."
+      exit 2 ;;
+    *mfa_step_up_required*)
+      echo ""
+      echo "STOPPED: a fresh admin code is required (one from the last 10 minutes). Nothing was sent."
+      echo "Easiest: send this payout from the website (Admin > Payouts), which asks for the code."
+      echo "Or: on the website, enter a code when asked, then copy a new ADMIN_JWT and run this again within 10 minutes."
+      exit 2 ;;
+    *mfa_required*)
+      echo ""
+      echo "STOPPED: admin codes are switched on and this ADMIN_JWT has not entered one. Nothing was sent."
+      echo "Sign in on the website, enter your authenticator code when asked, then copy the new ADMIN_JWT and run this again."
+      exit 2 ;;
+  esac
+}
+
 if [[ -z "$PAYOUT_REQUEST_ID" ]]; then
   echo "Listing pending payout requests..."
   RESP=$(curl -s "${BASE}/api/admin/payouts?pending_requests=1" -H "Authorization: Bearer $ADMIN_JWT")
+  check_code_required "$RESP"
   if ! command -v jq &>/dev/null; then
     echo "No jq — set PAYOUT_REQUEST_ID manually. Response: $RESP"
     exit 1
@@ -30,8 +54,10 @@ if [[ -z "$PAYOUT_REQUEST_ID" ]]; then
 fi
 
 echo "POST ${BASE}/api/admin/payouts"
-curl -s -X POST "${BASE}/api/admin/payouts" \
+POST_RESP=$(curl -s -X POST "${BASE}/api/admin/payouts" \
   -H "Authorization: Bearer $ADMIN_JWT" \
   -H "Content-Type: application/json" \
-  -d "{\"payout_request_id\": \"$PAYOUT_REQUEST_ID\"}" | (jq . 2>/dev/null || cat)
+  -d "{\"payout_request_id\": \"$PAYOUT_REQUEST_ID\"}")
+check_code_required "$POST_RESP"
+echo "$POST_RESP" | (jq . 2>/dev/null || cat)
 echo ""

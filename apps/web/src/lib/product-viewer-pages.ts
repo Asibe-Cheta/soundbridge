@@ -1,6 +1,6 @@
 /**
- * The 8 pages product_viewer may open: the 6 v1 pages plus growth-retention
- * and engagement from v2. Single source of truth, used by both the /admin
+ * The pages product_viewer may open: the 6 v1 pages, growth-retention
+ * and engagement from v2, and Security (SB-5: to set up their own admin code). Single source of truth, used by both the /admin
  * landing page (app/admin/page.tsx) and AdminSidebar's role-aware nav
  * filtering, so the two can never drift apart.
  */
@@ -44,6 +44,11 @@ export const PRODUCT_VIEWER_PAGES = [
     href: '/admin/product/engagement',
     label: 'Engagement',
     description: 'Upload, follow, listen, and tip counts, plus the onboarding funnel.',
+  },
+  {
+    href: '/admin/security',
+    label: 'Security',
+    description: 'Your authenticator app for admin codes.',
   },
 ] as const;
 

@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/src/lib/admin-auth';
 import { stripe } from '@/src/lib/stripe';
 import { creditGigPaymentToWallet } from '@/src/lib/gig-wallet-credit';
+import { requireRecentAdminCode } from '@/src/lib/admin-mfa';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -21,6 +22,10 @@ export async function POST(
   const admin = await requireAdmin(request);
   if (!admin.ok) {
     return NextResponse.json({ error: admin.error }, { status: admin.status, headers: CORS });
+  }
+  const recentCode = await requireRecentAdminCode(admin, 'gig_release_escrow');
+  if (recentCode.ok === false) {
+    return NextResponse.json({ error: recentCode.error, action: recentCode.action }, { status: recentCode.status, headers: CORS });
   }
   const { id: projectId } = await params;
   const service = admin.serviceClient;
