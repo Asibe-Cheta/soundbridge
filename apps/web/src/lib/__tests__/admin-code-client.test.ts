@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSharedPrompt, describeAdminAction, isAdminCodeUrl, readAdminCodeError, withNewToken } from '../admin-code-client';
+import { backspaceCode, completeCode, createSharedPrompt, describeAdminAction, emptyCode, isAdminCodeUrl, readAdminCodeError, typeIntoCode, withNewToken } from '../admin-code-client';
 
 const ORIGIN = 'https://www.soundbridge.live';
 
@@ -60,4 +60,45 @@ test('every risky action has a plain-English label for the code box', () => {
   }
   assert.equal(describeAdminAction(null), null);
   assert.equal(describeAdminAction('unknown'), null);
+});
+
+test('code boxes: typing a digit fills the box and moves to the next one', () => {
+  let state = { digits: emptyCode(), focus: 0 };
+  for (const d of '01004') state = typeIntoCode(state.digits, state.focus, d);
+  assert.deepEqual(state.digits, ['0', '1', '0', '0', '4', '']);
+  assert.equal(state.focus, 5);
+  assert.equal(completeCode(state.digits), null, 'not finished yet, so nothing is sent');
+  state = typeIntoCode(state.digits, state.focus, '6');
+  assert.equal(completeCode(state.digits), '010046', 'the 6th digit completes it (this is what sends it)');
+  assert.equal(state.focus, 5, 'stays on the last box');
+});
+
+test('code boxes: letters and spaces are ignored', () => {
+  const r = typeIntoCode(emptyCode(), 0, 'a');
+  assert.deepEqual(r.digits, emptyCode());
+  assert.equal(r.focus, 0);
+});
+
+test('code boxes: pasting or autofilling a whole code fills every box from the first, whichever box you are in', () => {
+  for (const pasted of ['123456', '123 456', ' 123-456 ', '1234567']) {
+    const r = typeIntoCode(emptyCode(), 3, pasted);
+    assert.equal(completeCode(r.digits), '123456', JSON.stringify(pasted));
+  }
+});
+
+test('code boxes: pasting part of a code fills from the current box', () => {
+  const r = typeIntoCode(['1', '2', '', '', '', ''], 2, '34');
+  assert.deepEqual(r.digits, ['1', '2', '3', '4', '', '']);
+  assert.equal(r.focus, 4);
+});
+
+test('code boxes: backspace clears the box, or steps back when it is already empty', () => {
+  const full = ['1', '2', '3', '4', '5', '6'];
+  assert.deepEqual(backspaceCode(full, 5), { digits: ['1', '2', '3', '4', '5', ''], focus: 5 });
+  assert.deepEqual(backspaceCode(['1', '2', '3', '', '', ''], 3), { digits: ['1', '2', '', '', '', ''], focus: 2 });
+  assert.deepEqual(backspaceCode(emptyCode(), 0), { digits: emptyCode(), focus: 0 });
+});
+
+test('code boxes: a gap means the code is not complete', () => {
+  assert.equal(completeCode(['1', '2', '', '4', '5', '6']), null);
 });

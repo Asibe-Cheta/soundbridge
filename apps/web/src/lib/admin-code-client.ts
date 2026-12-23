@@ -87,3 +87,44 @@ const ACTION_LABELS: Record<string, string> = {
 export function describeAdminAction(action: string | null): string | null {
   return action ? ACTION_LABELS[action] ?? null : null;
 }
+
+// ---------------------------------------------------------------- the 6 code boxes
+
+export const CODE_LENGTH = 6;
+
+export const emptyCode = (): string[] => Array.from({ length: CODE_LENGTH }, () => '');
+
+/**
+ * What typing into box `index` does. `typed` can be one digit, or a whole code (paste, or the phone
+ * filling it in from the authenticator app). Non-digits are ignored. A whole code always fills from
+ * the first box. Returns the new boxes and which box to move to.
+ */
+export function typeIntoCode(digits: readonly string[], index: number, typed: string): { digits: string[]; focus: number } {
+  const next = [...digits];
+  const incoming = typed.replace(/\D/g, '');
+  if (!incoming) {
+    next[index] = '';
+    return { digits: next, focus: index };
+  }
+  const start = incoming.length >= CODE_LENGTH ? 0 : index;
+  let at = start;
+  for (const d of incoming.slice(0, CODE_LENGTH - start)) next[at++] = d;
+  return { digits: next, focus: Math.min(at, CODE_LENGTH - 1) };
+}
+
+/** Backspace in box `index`: clear it, or if it is already empty, clear and move to the one before. */
+export function backspaceCode(digits: readonly string[], index: number): { digits: string[]; focus: number } {
+  const next = [...digits];
+  if (next[index]) {
+    next[index] = '';
+    return { digits: next, focus: index };
+  }
+  const prev = Math.max(index - 1, 0);
+  next[prev] = '';
+  return { digits: next, focus: prev };
+}
+
+/** The finished code, or null while any box is still empty. */
+export function completeCode(digits: readonly string[]): string | null {
+  return digits.length === CODE_LENGTH && digits.every((d) => /^\d$/.test(d)) ? digits.join('') : null;
+}
