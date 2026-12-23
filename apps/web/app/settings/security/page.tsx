@@ -24,6 +24,7 @@ import {
   ExternalLink
 } from 'lucide-react';
 import { createBrowserClient } from '@/src/lib/supabase';
+import { isOAuthOnly } from '@/src/lib/auth-providers';
 
 interface TwoFactorStatus {
   enabled: boolean;
@@ -76,6 +77,14 @@ export default function SecuritySettingsPage() {
   const [disableCode, setDisableCode] = useState('');
   const [isDisablingConfirm, setIsDisablingConfirm] = useState(false);
   const [disableError, setDisableError] = useState<string | null>(null);
+
+  // "Set a password" for people who signed up with Google or Apple (F-3: these were missing, so the page crashed)
+  const oauthOnly = isOAuthOnly(user);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordMessage, setPasswordMessage] = useState<string | null>(null);
+  const [passwordSaving, setPasswordSaving] = useState(false);
 
   // Load 2FA status
   useEffect(() => {
