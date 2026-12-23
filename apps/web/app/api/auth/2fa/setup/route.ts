@@ -3,6 +3,7 @@ import { getSupabaseRouteClient } from '@/src/lib/api-auth';
 import speakeasy from 'speakeasy';
 import QRCode from 'qrcode';
 import { encryptSecret } from '@/src/lib/encryption';
+import { createServiceClient } from '@/src/lib/supabase';
 
 export async function POST(request: NextRequest) {
   try {
@@ -10,6 +11,8 @@ export async function POST(request: NextRequest) {
     
     // Use the proper route client that handles both cookies and bearer tokens
     const { supabase, user, error: authError } = await getSupabaseRouteClient(request, true);
+    // F-1: the 2FA tables are server-only; every query below is limited to user.id.
+    const twoFactorDb = createServiceClient();
     
     if (authError || !user) {
       console.error('❌ Authentication failed:', authError);
@@ -22,7 +25,7 @@ export async function POST(request: NextRequest) {
     console.log('✅ User authenticated:', user.id);
 
     // Check if user already has 2FA setup
-    const { data: existingSecret } = await supabase
+    const { data: existingSecret } = await twoFactorDb
       .from('two_factor_secrets')
       .select('id')
       .eq('user_id', user.id)
@@ -34,13 +37,13 @@ export async function POST(request: NextRequest) {
       console.log('⚠️ Existing 2FA secret found, deleting to allow fresh setup...');
       
       // Delete existing secret
-      await supabase
+      await twoFactorDb
         .from('two_factor_secrets')
         .delete()
         .eq('user_id', user.id);
       
       // Also delete any backup codes (they're invalid if secret is being reset)
-      await supabase
+      await twoFactorDb
         .from('two_factor_backup_codes')
         .delete()
         .eq('user_id', user.id);
@@ -62,7 +65,7 @@ export async function POST(request: NextRequest) {
     // Encrypt and store the secret in the database
     const encryptedSecret = encryptSecret(secret.base32);
 
-    const { error: insertError } = await supabase
+    const { error: insertError } = await twoFactorDb
       .from('two_factor_secrets')
       .insert({
         user_id: user.id,
@@ -114,7 +117,7 @@ export async function POST(request: NextRequest) {
       
       // Update the database with the URL secret (what's actually in the QR code)
       const encryptedUrlSecret = encryptSecret(secretFromUrl);
-      await supabase
+      await twoFactorDb
         .from('two_factor_secrets')
         .update({ encrypted_secret: encryptedUrlSecret })
         .eq('user_id', user.id);

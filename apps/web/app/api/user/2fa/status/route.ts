@@ -9,6 +9,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseRouteClient } from '@/src/lib/api-auth';
+import { createServiceClient } from '@/src/lib/supabase';
 
 export async function GET(request: NextRequest) {
   try {
@@ -18,6 +19,8 @@ export async function GET(request: NextRequest) {
     // 1. Authenticate user
     // ================================================
     const { supabase, user, error: authError } = await getSupabaseRouteClient(request);
+    // F-1: the 2FA tables are server-only; every query below is limited to user.id.
+    const twoFactorDb = createServiceClient();
     
     if (authError || !user) {
       console.error('❌ Authentication failed:', authError);
@@ -36,7 +39,7 @@ export async function GET(request: NextRequest) {
     // ================================================
     // 2. Check if 2FA is enabled
     // ================================================
-    const { data: secret, error: secretError } = await supabase
+    const { data: secret, error: secretError } = await twoFactorDb
       .from('two_factor_secrets')
       .select('id, method, created_at')
       .eq('user_id', user.id)
@@ -65,7 +68,7 @@ export async function GET(request: NextRequest) {
     
     if (isEnabled) {
       // Total backup codes
-      const { count: totalCount } = await supabase
+      const { count: totalCount } = await twoFactorDb
         .from('two_factor_backup_codes')
         .select('*', { count: 'exact', head: true })
         .eq('user_id', user.id);
@@ -73,7 +76,7 @@ export async function GET(request: NextRequest) {
       backupCodesCount = totalCount || 0;
       
       // Unused backup codes (not used and not expired)
-      const { count: unusedCount } = await supabase
+      const { count: unusedCount } = await twoFactorDb
         .from('two_factor_backup_codes')
         .select('*', { count: 'exact', head: true })
         .eq('user_id', user.id)
@@ -88,7 +91,7 @@ export async function GET(request: NextRequest) {
     // ================================================
     // 4. Get recent audit logs (last 10)
     // ================================================
-    const { data: recentActivity, error: activityError } = await supabase
+    const { data: recentActivity, error: activityError } = await twoFactorDb
       .from('two_factor_audit_log')
       .select('action, method, success, created_at, ip_address')
       .eq('user_id', user.id)

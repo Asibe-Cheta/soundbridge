@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseRouteClient } from '@/src/lib/api-auth';
+import { createServiceClient } from '@/src/lib/supabase';
 
 export async function GET(request: NextRequest) {
   try {
@@ -7,6 +8,8 @@ export async function GET(request: NextRequest) {
     
     // Use the proper route client that handles both cookies and bearer tokens
     const { supabase, user, error: authError } = await getSupabaseRouteClient(request, true);
+    // F-1: the 2FA tables are server-only; every query below is limited to user.id.
+    const twoFactorDb = createServiceClient();
     
     if (authError || !user) {
       console.error('❌ Authentication failed:', authError);
@@ -19,7 +22,7 @@ export async function GET(request: NextRequest) {
     console.log('✅ User authenticated:', user.id);
 
     // Check if 2FA is enabled by checking for a secret in the database
-    const { data: secret, error: secretError } = await supabase
+    const { data: secret, error: secretError } = await twoFactorDb
       .from('two_factor_secrets')
       .select('id, method, created_at')
       .eq('user_id', user.id)
