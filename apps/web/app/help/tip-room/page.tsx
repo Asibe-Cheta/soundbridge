@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useTheme } from '@/src/contexts/ThemeContext';
 import { Footer } from '@/src/components/layout/Footer';
 import { ArrowLeft, QrCode, Laptop, Projector, Printer, Wallet, CheckCircle } from 'lucide-react';
+import { PAYPAL_CHECKOUT_ENABLED } from '@/src/lib/payment-options';
 
 export default function TipRoomHelpPage() {
   const { theme } = useTheme();
@@ -46,7 +47,7 @@ export default function TipRoomHelpPage() {
               <p className={`text-lg leading-relaxed mb-4 ${theme === 'dark' ? 'text-gray-300' : 'text-gray-700'}`}>
                 Every creator has a personal Tip Room page at{' '}
                 <code className="px-2 py-1 rounded bg-gray-200 dark:bg-gray-800">soundbridge.live/tip/yourusername</code>.
-                Anyone who opens that link (or scans its QR code) can send you a tip in seconds by card or PayPal —
+                Anyone who opens that link (or scans its QR code) can send you a tip in seconds by {PAYPAL_CHECKOUT_ENABLED ? 'card or PayPal' : 'card'} —
                 they don&apos;t need the SoundBridge app, an account, or to sign in. It&apos;s built for the moment
                 someone at your show, in your studio, or at your merch table wants to support you right then, not
                 later after they&apos;ve downloaded an app.
@@ -128,7 +129,7 @@ export default function TipRoomHelpPage() {
                 </li>
                 <li className="flex items-start gap-3">
                   <CheckCircle className={`w-5 h-5 mt-1 flex-shrink-0 ${theme === 'dark' ? 'text-green-400' : 'text-green-600'}`} />
-                  <span>Pay by card or PayPal, no account or app required</span>
+                  <span>Pay by {PAYPAL_CHECKOUT_ENABLED ? 'card or PayPal' : 'card'}, no account or app required</span>
                 </li>
                 <li className="flex items-start gap-3">
                   <CheckCircle className={`w-5 h-5 mt-1 flex-shrink-0 ${theme === 'dark' ? 'text-green-400' : 'text-green-600'}`} />

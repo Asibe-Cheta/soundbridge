@@ -13,6 +13,7 @@ import { fetchWithSupabaseAuth } from '@/src/lib/fetch-with-supabase-auth';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { TipRoomOwnerPanel } from '@/src/components/creator/TipRoomOwnerPanel';
 import { PayPalCheckoutButton } from '@/src/components/payments/PayPalCheckoutButton';
+import { PAYPAL_CHECKOUT_ENABLED } from '@/src/lib/payment-options';
 import { TIP_ROOM_MIN_GBP, TIP_ROOM_MAX_GBP, validateTipRoomAmount } from '@/src/lib/tip-room-amount';
 import { currencyForCountry } from '@/src/constants/country-currency';
 import { formatApproxLocalAmount } from '@/src/lib/tip-room-local-currency';
@@ -353,22 +354,24 @@ export function TipRoomClient({
               ) : null}
             </div>
 
-            <div className="flex justify-center gap-2">
-              {(['card', 'paypal'] as const).map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() => setProvider(p)}
-                  className={`rounded-lg px-4 py-1.5 text-xs font-medium transition ${
-                    provider === p
-                      ? 'bg-white/15 text-white'
-                      : 'border border-white/10 bg-transparent text-gray-400 hover:bg-white/5'
-                  }`}
-                >
-                  {p === 'card' ? 'Card' : 'PayPal'}
-                </button>
-              ))}
-            </div>
+            {PAYPAL_CHECKOUT_ENABLED && (
+              <div className="flex justify-center gap-2">
+                {(['card', 'paypal'] as const).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setProvider(p)}
+                    className={`rounded-lg px-4 py-1.5 text-xs font-medium transition ${
+                      provider === p
+                        ? 'bg-white/15 text-white'
+                        : 'border border-white/10 bg-transparent text-gray-400 hover:bg-white/5'
+                    }`}
+                  >
+                    {p === 'card' ? 'Card' : 'PayPal'}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {error ? <p className="text-sm text-red-400">{error}</p> : null}
 
