@@ -16,6 +16,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseRouteClient } from '@/src/lib/api-auth';
 import speakeasy from 'speakeasy';
 import { decryptSecret } from '@/src/lib/encryption';
+import { createServiceClient } from '@/src/lib/supabase';
 
 export async function POST(request: NextRequest) {
   try {
@@ -25,6 +26,8 @@ export async function POST(request: NextRequest) {
     // 1. Authenticate user
     // ================================================
     const { supabase, user, error: authError } = await getSupabaseRouteClient(request);
+    // F-1: the 2FA tables are server-only; every query below is limited to user.id.
+    const twoFactorDb = createServiceClient();
     
     if (authError || !user) {
       console.error('❌ Authentication failed:', authError);
@@ -72,7 +75,7 @@ export async function POST(request: NextRequest) {
     // ================================================
     // 3. Check if 2FA is enabled and get secret
     // ================================================
-    const { data: secretRecord, error: checkError } = await supabase
+    const { data: secretRecord, error: checkError } = await twoFactorDb
       .from('two_factor_secrets')
       .select('encrypted_secret')
       .eq('user_id', user.id)
@@ -132,7 +135,7 @@ export async function POST(request: NextRequest) {
       console.log('❌ Invalid TOTP code for disable');
       
       // Log failed attempt
-      await supabase
+      await twoFactorDb
         .from('two_factor_audit_log')
         .insert({
           user_id: user.id,
@@ -161,7 +164,7 @@ export async function POST(request: NextRequest) {
     // ================================================
     // 5. Delete TOTP secret
     // ================================================
-    const { error: deleteSecretError } = await supabase
+    const { error: deleteSecretError } = await twoFactorDb
       .from('two_factor_secrets')
       .delete()
       .eq('user_id', user.id);
@@ -183,7 +186,7 @@ export async function POST(request: NextRequest) {
     // ================================================
     // 6. Delete all backup codes
     // ================================================
-    const { error: deleteCodesError } = await supabase
+    const { error: deleteCodesError } = await twoFactorDb
       .from('two_factor_backup_codes')
       .delete()
       .eq('user_id', user.id);
@@ -198,7 +201,7 @@ export async function POST(request: NextRequest) {
     // ================================================
     // 7. Delete all verification sessions
     // ================================================
-    const { error: deleteSessionsError } = await supabase
+    const { error: deleteSessionsError } = await twoFactorDb
       .from('two_factor_verification_sessions')
       .delete()
       .eq('user_id', user.id);
@@ -213,7 +216,7 @@ export async function POST(request: NextRequest) {
     // ================================================
     // 8. Log audit event
     // ================================================
-    await supabase
+    await twoFactorDb
       .from('two_factor_audit_log')
       .insert({
         user_id: user.id,

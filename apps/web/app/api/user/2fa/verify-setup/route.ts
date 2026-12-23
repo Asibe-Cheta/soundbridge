@@ -18,6 +18,7 @@ import speakeasy from 'speakeasy';
 import { getSupabaseRouteClient } from '@/src/lib/api-auth';
 import { decryptSecret } from '@/src/lib/encryption';
 import { generateBackupCodesWithHashes } from '@/src/lib/backup-codes';
+import { createServiceClient } from '@/src/lib/supabase';
 
 export async function POST(request: NextRequest) {
   try {
@@ -27,6 +28,8 @@ export async function POST(request: NextRequest) {
     // 1. Authenticate user
     // ================================================
     const { supabase, user, error: authError } = await getSupabaseRouteClient(request);
+    // F-1: the 2FA tables are server-only; every query below is limited to user.id.
+    const twoFactorDb = createServiceClient();
     
     if (authError || !user) {
       console.error('❌ Authentication failed:', authError);
@@ -76,7 +79,7 @@ export async function POST(request: NextRequest) {
     // ================================================
     // 3. Retrieve user's encrypted TOTP secret
     // ================================================
-    const { data: secretRecord, error: fetchError } = await supabase
+    const { data: secretRecord, error: fetchError } = await twoFactorDb
       .from('two_factor_secrets')
       .select('encrypted_secret')
       .eq('user_id', user.id)
@@ -130,7 +133,7 @@ export async function POST(request: NextRequest) {
       console.log('❌ Invalid TOTP code');
       
       // Log failed verification
-      await supabase
+      await twoFactorDb
         .from('two_factor_audit_log')
         .insert({
           user_id: user.id,
@@ -168,7 +171,7 @@ export async function POST(request: NextRequest) {
       used: false,
     }));
     
-    const { error: backupCodesError } = await supabase
+    const { error: backupCodesError } = await twoFactorDb
       .from('two_factor_backup_codes')
       .insert(backupCodeRecords);
     
@@ -189,7 +192,7 @@ export async function POST(request: NextRequest) {
     // ================================================
     // 8. Log successful verification
     // ================================================
-    await supabase
+    await twoFactorDb
       .from('two_factor_audit_log')
       .insert({
         user_id: user.id,

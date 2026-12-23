@@ -3,6 +3,7 @@ import { getSupabaseRouteClient } from '@/src/lib/api-auth';
 import speakeasy from 'speakeasy';
 import { decryptSecret, encryptSecret } from '@/src/lib/encryption';
 import { generateBackupCodesWithHashes } from '@/src/lib/backup-codes';
+import { createServiceClient } from '@/src/lib/supabase';
 
 export async function POST(request: NextRequest) {
   try {
@@ -10,6 +11,8 @@ export async function POST(request: NextRequest) {
     
     // Use the proper route client that handles both cookies and bearer tokens
     const { supabase, user, error: authError } = await getSupabaseRouteClient(request, true);
+    // F-1: the 2FA tables are server-only; every query below is limited to user.id.
+    const twoFactorDb = createServiceClient();
     
     if (authError || !user) {
       console.error('❌ Authentication failed:', authError);
@@ -74,13 +77,13 @@ export async function POST(request: NextRequest) {
       try {
         const encryptedSecret = encryptSecret(clientSecret);
         // Delete any existing secret first
-        await supabase
+        await twoFactorDb
           .from('two_factor_secrets')
           .delete()
           .eq('user_id', user.id);
         
         // Insert the new secret
-        await supabase
+        await twoFactorDb
           .from('two_factor_secrets')
           .insert({
             user_id: user.id,
@@ -93,7 +96,7 @@ export async function POST(request: NextRequest) {
       }
     } else {
       // Fallback: try to retrieve from database
-      const { data: secretRecord, error: fetchError } = await supabase
+      const { data: secretRecord, error: fetchError } = await twoFactorDb
         .from('two_factor_secrets')
         .select('encrypted_secret')
         .eq('user_id', user.id)
@@ -191,7 +194,7 @@ export async function POST(request: NextRequest) {
       });
       
       // Log failed verification
-      await supabase
+      await twoFactorDb
         .from('two_factor_audit_log')
         .insert({
           user_id: user.id,
@@ -226,7 +229,7 @@ export async function POST(request: NextRequest) {
       used: false,
     }));
 
-    const { error: backupCodesError } = await supabase
+    const { error: backupCodesError } = await twoFactorDb
       .from('two_factor_backup_codes')
       .insert(backupCodeRecords);
 
@@ -239,7 +242,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Log successful verification
-    await supabase
+    await twoFactorDb
       .from('two_factor_audit_log')
       .insert({
         user_id: user.id,

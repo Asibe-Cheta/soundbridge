@@ -62,7 +62,8 @@ export async function POST(request: NextRequest) {
     // ================================================
     // 2. Check if user has 2FA enabled
     // ================================================
-    const { data: secret, error: secretError } = await supabase
+    // F-1: server-only table; limited to user.id
+    const { data: secret, error: secretError } = await getSupabaseAdmin()
       .from('two_factor_secrets')
       .select('id, method')
       .eq('user_id', user.id)
@@ -188,7 +189,7 @@ export async function POST(request: NextRequest) {
     // ================================================
     // 5. Log audit event
     // ================================================
-    await supabase
+    await getSupabaseAdmin()
       .from('two_factor_audit_log')
       .insert({
         user_id: user.id,

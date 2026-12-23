@@ -14,6 +14,7 @@ import QRCode from 'qrcode';
 import { getSupabaseRouteClient } from '@/src/lib/api-auth';
 import { encryptSecret } from '@/src/lib/encryption';
 import { extractBase32SecretFromOtpauthUrl } from '@/src/lib/totp-verify';
+import { createServiceClient } from '@/src/lib/supabase';
 
 export async function POST(request: NextRequest) {
   try {
@@ -23,6 +24,8 @@ export async function POST(request: NextRequest) {
     // 1. Authenticate user
     // ================================================
     const { supabase, user, error: authError } = await getSupabaseRouteClient(request);
+    // F-1: the 2FA tables are server-only; every query below is limited to user.id.
+    const twoFactorDb = createServiceClient();
     
     if (authError || !user) {
       console.error('❌ Authentication failed:', authError);
@@ -41,7 +44,7 @@ export async function POST(request: NextRequest) {
     // ================================================
     // 2. Check if user already has 2FA enabled
     // ================================================
-    const { data: existingSecret, error: checkError } = await supabase
+    const { data: existingSecret, error: checkError } = await twoFactorDb
       .from('two_factor_secrets')
       .select('id')
       .eq('user_id', user.id)
@@ -98,7 +101,7 @@ export async function POST(request: NextRequest) {
     // 5. Store encrypted secret in database (unverified)
     // Note: We don't mark as "enabled" until user verifies with a code
     // ================================================
-    const { error: insertError } = await supabase
+    const { error: insertError } = await twoFactorDb
       .from('two_factor_secrets')
       .insert({
         user_id: user.id,
@@ -143,7 +146,7 @@ export async function POST(request: NextRequest) {
     // ================================================
     // 7. Log audit event
     // ================================================
-    await supabase
+    await twoFactorDb
       .from('two_factor_audit_log')
       .insert({
         user_id: user.id,
