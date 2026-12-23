@@ -4,7 +4,8 @@
  * SB-5 admin Security page: your own authenticator apps for admin codes, and the recent code log.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { KeyRound, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
+import { KeyRound, Loader2, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
+import { CodeBoxes } from '@/src/components/admin/CodeBoxes';
 import ProtectedRoute from '@/src/components/auth/ProtectedRoute';
 import { useTheme } from '@/src/contexts/ThemeContext';
 import { useAdminRole } from '@/src/hooks/useAdminRole';
@@ -37,7 +38,8 @@ export default function AdminSecurityPage() {
   const [log, setLog] = useState<LogRow[] | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [name, setName] = useState('');
-  const [code, setCode] = useState('');
+  const [code, setCode] = useState<string | null>(null);
+  const [resetKey, setResetKey] = useState(0);
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -79,26 +81,27 @@ export default function AdminSecurityPage() {
         return;
       }
       setPending(json);
-      setCode('');
+      setCode(null);
     } finally {
       setBusy(false);
     }
   };
 
-  const confirm = async () => {
-    if (!pending) return;
+  const confirm = async (entered: string | null) => {
+    if (!pending || busy || !entered) return;
     setBusy(true);
     setMessage(null);
     try {
       const res = await fetchWithSupabaseAuth('/api/admin/mfa/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code, factorId: pending.factorId, action: 'mfa_factor_add' }),
+        body: JSON.stringify({ code: entered, factorId: pending.factorId, action: 'mfa_factor_add' }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json?.session) {
         setMessage({ kind: 'error', text: json?.error || 'That code did not work. Try the newest one.' });
-        setCode('');
+        setCode(null);
+        setResetKey((k) => k + 1);
         return;
       }
       await createClient().auth.setSession({ access_token: json.session.access_token, refresh_token: json.session.refresh_token });
@@ -235,30 +238,28 @@ export default function AdminSecurityPage() {
               </p>
               <p className="text-sm">2. Enter the 6-digit code the app shows.</p>
               <form
-                className="flex flex-col gap-2 sm:flex-row"
+                className="space-y-3"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  void confirm();
+                  void confirm(code);
                 }}
               >
-                <input
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
-                  className={`${input} text-center font-mono text-xl tracking-[0.4em]`}
-                  aria-label="6-digit code"
-                />
-                <button
-                  type="submit"
-                  disabled={busy || code.length !== 6}
-                  className="whitespace-nowrap rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-                >
-                  Confirm
-                </button>
-                <button type="button" onClick={() => setPending(null)} className="rounded-lg border px-4 py-2 text-sm">
-                  Cancel
-                </button>
+                <div className="sm:flex sm:justify-start">
+                  <CodeBoxes resetKey={resetKey} disabled={busy} invalid={message?.kind === 'error'} onChange={setCode} onComplete={(c) => void confirm(c)} />
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    disabled={busy || !code}
+                    aria-busy={busy}
+                    className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+                  >
+                    {busy ? <><Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Checking…</> : 'Confirm'}
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => setPending(null)} className="rounded-lg border px-4 py-2 text-sm disabled:opacity-50">
+                    Cancel
+                  </button>
+                </div>
               </form>
             </div>
           )}

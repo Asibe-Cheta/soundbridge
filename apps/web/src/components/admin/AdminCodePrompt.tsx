@@ -7,7 +7,8 @@
  */
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ShieldCheck, X } from 'lucide-react';
+import { Loader2, ShieldCheck, X } from 'lucide-react';
+import { CodeBoxes } from '@/src/components/admin/CodeBoxes';
 import { createClient } from '@/src/lib/supabase-browser';
 import {
   createSharedPrompt,
@@ -28,7 +29,8 @@ function requestUrl(input: RequestInfo | URL): string {
 export function AdminCodePrompt() {
   const [ask, setAsk] = useState<Ask | null>(null);
   const [needsSetup, setNeedsSetup] = useState(false);
-  const [code, setCode] = useState('');
+  const [code, setCode] = useState<string | null>(null);
+  const [resetKey, setResetKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const realFetch = useRef<typeof fetch | null>(null);
@@ -73,12 +75,12 @@ export function AdminCodePrompt() {
   const close = useCallback(() => {
     ask?.resolve(null);
     setAsk(null);
-    setCode('');
+    setCode(null);
     setError(null);
   }, [ask]);
 
-  const submit = useCallback(async () => {
-    if (!ask || busy) return;
+  const submit = useCallback(async (entered: string | null) => {
+    if (!ask || busy || !entered) return;
     setBusy(true);
     setError(null);
     try {
@@ -93,12 +95,13 @@ export function AdminCodePrompt() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${current}` },
         credentials: 'include',
-        body: JSON.stringify({ code, action: ask.action ?? undefined }),
+        body: JSON.stringify({ code: entered, action: ask.action ?? undefined }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json?.session?.access_token) {
         setError(json?.error || 'That code did not work. Please try again.');
-        setCode('');
+        setCode(null);
+        setResetKey((k) => k + 1);
         return;
       }
       await supabase.auth.setSession({
@@ -107,13 +110,13 @@ export function AdminCodePrompt() {
       });
       ask.resolve(json.session.access_token);
       setAsk(null);
-      setCode('');
+      setCode(null);
     } catch {
       setError('Could not check the code. Check your connection and try again.');
     } finally {
       setBusy(false);
     }
-  }, [ask, busy, code]);
+  }, [ask, busy]);
 
   if (!ask && !needsSetup) return null;
 
@@ -149,7 +152,7 @@ export function AdminCodePrompt() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void submit();
+              void submit(code);
             }}
           >
             <p className="mb-4 text-sm leading-6 text-gray-600 dark:text-gray-300">
@@ -157,17 +160,9 @@ export function AdminCodePrompt() {
                 ? `To ${what}, enter the 6-digit code from your authenticator app. One code covers this kind of action for 10 minutes.`
                 : 'Enter the 6-digit code from your authenticator app to keep using admin pages.'}
             </p>
-            <input
-              autoFocus
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              pattern="[0-9 ]*"
-              maxLength={7}
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
-              className="mb-3 w-full rounded-lg border border-gray-300 bg-white px-3 py-3 text-center font-mono text-2xl tracking-[0.4em] text-gray-900 focus:border-red-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
-              aria-label="6-digit code"
-            />
+            <div className="mb-3">
+              <CodeBoxes resetKey={resetKey} disabled={busy} invalid={Boolean(error)} onChange={setCode} onComplete={(c) => void submit(c)} />
+            </div>
             {error && <p className="mb-3 text-sm text-red-600" role="alert">{error}</p>}
             <div className="flex gap-2">
               <button
@@ -179,10 +174,11 @@ export function AdminCodePrompt() {
               </button>
               <button
                 type="submit"
-                disabled={busy || code.length !== 6}
-                className="flex-1 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+                disabled={busy || !code}
+                aria-busy={busy}
+                className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
               >
-                {busy ? 'Checking…' : 'Confirm'}
+                {busy ? <><Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Checking…</> : 'Confirm'}
               </button>
             </div>
           </form>
