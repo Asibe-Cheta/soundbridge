@@ -1,3 +1,4 @@
+import { formatEventDateLabel } from './format-event-date';
 import { createBrowserClient } from './supabase';
 import { deleteEventViaApi } from './event-delete-client';
 import type { Event, EventAttendee, EventFilters, EventCreateData } from './types/event';
@@ -207,7 +208,8 @@ export class EventService {
       const events = data?.map(event => ({
         ...event,
         // Ticket buyers count too: current_attendees adds both, as the phone app shows.
-        attendeeCount: event.current_attendees ?? event.attendees?.[0]?.count ?? 0,
+        // A cancelled event has nobody attending, whatever was counted before.
+        attendeeCount: event.status === 'cancelled' ? 0 : (event.current_attendees ?? event.attendees?.[0]?.count ?? 0),
         formattedDate: this.formatEventDate(event.event_date),
         formattedPrice: this.formatPrice(event.price_gbp, event.price_ngn),
         isFeatured: this.isFeaturedEvent(event),
@@ -455,25 +457,7 @@ export class EventService {
 
   // Helper methods
   private formatEventDate(dateString: string): string {
-    const date = new Date(dateString);
-    const now = new Date();
-    const diffTime = date.getTime() - now.getTime();
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-
-    if (diffDays === 0) {
-      return 'Today';
-    } else if (diffDays === 1) {
-      return 'Tomorrow';
-    } else if (diffDays < 7) {
-      return `${diffDays} days`;
-    } else {
-      return date.toLocaleDateString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit'
-      });
-    }
+    return formatEventDateLabel(dateString);
   }
 
   private formatPrice(priceGbp: number | null, priceNgn: number | null): string {
