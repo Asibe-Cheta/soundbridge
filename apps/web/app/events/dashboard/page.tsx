@@ -1103,7 +1103,7 @@ export default function EventDashboardPage() {
             onClose={() => setEventToCancel(null)}
             onCancelled={(message) => {
               const id = eventToCancel.id;
-              const mark = (list: Event[]) => list.map(e => (e.id === id ? { ...e, status: 'cancelled' } as Event : e));
+              const mark = (list: Event[]) => list.map(e => (e.id === id ? { ...e, status: 'cancelled', attendeeCount: 0 } as Event : e));
               setCreatedEvents(mark);
               setPastEvents(mark);
               setEventToCancel(null);

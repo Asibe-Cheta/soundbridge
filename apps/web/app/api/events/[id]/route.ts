@@ -1,3 +1,4 @@
+import { formatEventDateLabel } from '@/src/lib/format-event-date';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseRouteClient } from '@/src/lib/api-auth';
 import { createServiceClient } from '@/src/lib/supabase';
@@ -484,25 +485,7 @@ export async function DELETE(
 
 // Helper functions
 function formatEventDate(dateString: string): string {
-  const date = new Date(dateString);
-  const now = new Date();
-  const diffTime = date.getTime() - now.getTime();
-  const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-
-  if (diffDays === 0) {
-    return 'Today';
-  } else if (diffDays === 1) {
-    return 'Tomorrow';
-  } else if (diffDays < 7) {
-    return `${diffDays} days`;
-  } else {
-    return date.toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit'
-    });
-  }
+  return formatEventDateLabel(dateString);
 }
 
 function formatPrice(priceGbp: number | null, priceNgn: number | null): string {
