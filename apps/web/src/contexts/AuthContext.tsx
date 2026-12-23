@@ -48,6 +48,12 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs = AUTH_CALL_TIMEOUT
   }
 }
 
+function isSameUser(a: User, b: User): boolean {
+  return a.id === b.id && a.updated_at === b.updated_at && a.email === b.email &&
+    JSON.stringify(a.user_metadata) === JSON.stringify(b.user_metadata) &&
+    JSON.stringify(a.app_metadata) === JSON.stringify(b.app_metadata);
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
@@ -120,7 +126,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       setSession(nextSession);
-      setUser(nextSession.user);
+      // Switching back to the tab refreshes the session and reports SIGNED_IN again. Keep the same
+      // user object when nothing about the person changed, so pages do not reload.
+      setUser(prev => (prev && isSameUser(prev, nextSession.user) ? prev : nextSession.user));
       setLoading(false);
 
       if (

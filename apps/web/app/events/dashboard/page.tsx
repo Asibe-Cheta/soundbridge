@@ -94,6 +94,9 @@ export default function EventDashboardPage() {
     }
   };
 
+  // Load once per signed-in person. Coming back to the tab refreshes the session, which must not
+  // reload the page or show the loader again.
+  const userId = user?.id;
   useEffect(() => {
     const fetchUserEvents = async () => {
       if (!user) {
@@ -102,7 +105,6 @@ export default function EventDashboardPage() {
       }
 
       try {
-        setLoading(true);
         setError(null);
 
         // Fetch attending events
@@ -146,12 +148,16 @@ export default function EventDashboardPage() {
     };
 
     fetchUserEvents();
-  }, [user]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId]);
 
   const handleDeleteEvent = async (eventId: string) => {
     if (!user) return;
+    const target = [...createdEvents, ...pastEvents].find(event => event.id === eventId);
+    if (!window.confirm(`Delete "${target?.title ?? 'this event'}"? This cannot be undone.`)) return;
 
     try {
+      setError(null);
       const result = await eventService.deleteEvent(eventId);
       if (result.success) {
         // Remove from created events
@@ -159,10 +165,12 @@ export default function EventDashboardPage() {
         // Remove from past events
         setPastEvents(prev => prev.filter(event => event.id !== eventId));
       } else {
-        console.error('Failed to delete event:', result.error);
+        setError(String(result.error));
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     } catch (err) {
       console.error('Error deleting event:', err);
+      setError('Could not delete this event. Please try again.');
     }
   };
 

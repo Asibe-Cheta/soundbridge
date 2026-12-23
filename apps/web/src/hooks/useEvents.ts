@@ -136,7 +136,7 @@ export function useEvents(): [EventsState, EventsActions] {
       const result = await eventService.deleteEvent(eventId);
 
       if (result.error) {
-        return { success: false, error: result.error instanceof Error ? result.error.message : 'Failed to delete event' };
+        return { success: false, error: String(result.error) };
       }
 
       // Remove event from the list

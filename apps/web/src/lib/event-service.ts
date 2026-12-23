@@ -1,4 +1,5 @@
 import { createBrowserClient } from './supabase';
+import { deleteEventViaApi } from './event-delete-client';
 import type { Event, EventAttendee, EventFilters, EventCreateData } from './types/event';
 
 export class EventService {
@@ -205,7 +206,8 @@ export class EventService {
 
       const events = data?.map(event => ({
         ...event,
-        attendeeCount: event.attendees?.[0]?.count || 0,
+        // Ticket buyers count too: current_attendees adds both, as the phone app shows.
+        attendeeCount: event.current_attendees ?? event.attendees?.[0]?.count ?? 0,
         formattedDate: this.formatEventDate(event.event_date),
         formattedPrice: this.formatPrice(event.price_gbp, event.price_ngn),
         isFeatured: this.isFeaturedEvent(event),
@@ -356,34 +358,9 @@ export class EventService {
   }
 
   // Delete event
-  async deleteEvent(eventId: string): Promise<{ success: boolean; error: unknown }> {
-    try {
-      const { data: { user } } = await this.supabase.auth.getUser();
-      if (!user) {
-        return { success: false, error: 'Authentication required' };
-      }
-
-      // Verify user owns the event
-      const { data: existingEvent } = await this.supabase
-        .from('events')
-        .select('creator_id')
-        .eq('id', eventId)
-        .single();
-
-      if (!existingEvent || existingEvent.creator_id !== user.id) {
-        return { success: false, error: 'Unauthorized' };
-      }
-
-      const { error } = await this.supabase
-        .from('events')
-        .delete()
-        .eq('id', eventId);
-
-      return { success: !error, error };
-    } catch (error) {
-      return { success: false, error };
-    }
+  async deleteEvent(eventId: string): Promise<{ success: boolean; error: unknown }> {    return deleteEventViaApi(eventId);
   }
+
 
   // RSVP to event
   async rsvpToEvent(eventId: string, status: 'attending' | 'interested' | 'not_going'): Promise<{ success: boolean; error: unknown }> {
