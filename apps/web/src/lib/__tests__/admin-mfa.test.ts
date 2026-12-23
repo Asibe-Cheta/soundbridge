@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import type { NextRequest } from 'next/server';
 import { requireAdmin, requireAdminOrProductViewer, checkAdminSessionCode, isAdminAccessDenied } from '../admin-auth';
 import { isAdminMfaEnforced, readCheckedTokenClaims, requireRecentAdminCode, ADMIN_MFA_ERRORS } from '../admin-mfa';
-import { verifyAdminCode, startAdminEnrolment, removeAdminFactor, listAdminFactors, MAX_CODE_FAILURES, type MfaAdmin } from '../admin-mfa-actions';
+import { qrCodeImageSrc, verifyAdminCode, startAdminEnrolment, removeAdminFactor, listAdminFactors, MAX_CODE_FAILURES, type MfaAdmin } from '../admin-mfa-actions';
 
 const ADMIN = '00000000-0000-0000-0000-0000000000a1';
 const SESSION = '11111111-1111-1111-1111-111111111111';
@@ -302,7 +302,7 @@ function fakeAuth(goodCode: string, goodFactors: string[] = ['f-phone']) {
         : { ok: false, status: 422, data: { msg: 'Invalid TOTP code entered' } };
     }
     if (path === '/factors' && init.method === 'POST') {
-      return { ok: true, status: 200, data: { id: 'f-new', totp: { qr_code: 'data:image/svg+xml;x', secret: 'S3CR3T' } } };
+      return { ok: true, status: 200, data: { id: 'f-new', totp: { qr_code: '<svg xmlns="http://www.w3.org/2000/svg"><path fill="#000" d="M0 0h1v1H0z"/></svg>', secret: 'S3CR3T' } } };
     }
     if (init.method === 'DELETE') return { ok: true, status: 200, data: {} };
     return { ok: false, status: 404, data: {} };
@@ -451,4 +451,21 @@ test('the list shows only confirmed authenticators, never secrets', async () => 
   const r = await listAdminFactors(admin(db, aal2));
   assert.deepEqual((r.body.factors as any[]).map((f) => f.id), ['f-phone']);
   assert.equal(r.body.codeChecked, true);
+});
+
+test('the QR code is sent to the page as an image address every browser can show', async () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><path fill="#000" d="M0 0h1v1H0z"/></svg>';
+  const expected = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  assert.equal(qrCodeImageSrc(svg), expected, 'raw SVG from the Supabase API');
+  assert.equal(qrCodeImageSrc(`data:image/svg+xml;utf-8,${svg}`), expected, 'already prefixed, unencoded');
+  assert.equal(qrCodeImageSrc(expected), expected, 'already prefixed and encoded');
+  assert.equal(qrCodeImageSrc('data:image/svg+xml;base64,PHN2Zz4='), 'data:image/svg+xml;base64,PHN2Zz4=');
+  for (const src of [qrCodeImageSrc(svg), qrCodeImageSrc(`data:image/svg+xml;utf-8,${svg}`)]) {
+    const body = src.slice(src.indexOf(',') + 1);
+    assert.ok(!/[#<>"\s]/.test(body), 'no characters that break an image address');
+    assert.equal(decodeURIComponent(body), svg);
+  }
+  delete process.env.ADMIN_MFA_ENFORCED;
+  const r = await startAdminEnrolment(admin(fakeDb({ factors: [] })), {}, fakeAuth('1').fn);
+  assert.equal(r.body.qrCode, expected, 'the enrolment reply uses it');
 });

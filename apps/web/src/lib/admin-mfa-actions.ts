@@ -33,6 +33,26 @@ export const MAX_CODE_FAILURES = 5;
 const reply = (status: number, body: Record<string, unknown>): MfaReply => ({ status, body });
 const ACTION_RE = /^[a-z_]{1,40}$/;
 
+/**
+ * Supabase Auth sends the QR code as raw SVG markup (its browser library adds a data: prefix, but we
+ * call the REST API directly). Turn it into an image address every browser can show: percent-encoded,
+ * so characters like # and < do not break it in Safari.
+ */
+export function qrCodeImageSrc(raw: unknown): string {
+  let svg = String(raw ?? '').trim();
+  if (/^data:image\/svg\+xml;base64,/i.test(svg)) return svg;
+  const prefixed = svg.match(/^data:image\/svg\+xml(?:;[^,]*)?,/i);
+  if (prefixed) {
+    svg = svg.slice(prefixed[0].length);
+    try {
+      if (/%[0-9a-f]{2}/i.test(svg) && !svg.includes('<')) svg = decodeURIComponent(svg);
+    } catch {
+      /* keep as is */
+    }
+  }
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
 /** POST /api/admin/mfa/verify */
 export async function verifyAdminCode(
   admin: MfaAdmin,
@@ -155,7 +175,7 @@ export async function startAdminEnrolment(
       ? reply(409, { error: 'You already have the most authenticators allowed (2). Remove one first.' })
       : reply(502, { error: 'Could not start adding an authenticator. Please try again.' });
   }
-  return reply(200, { factorId: enrolled.data.id, qrCode: enrolled.data.totp.qr_code, secret: enrolled.data.totp.secret });
+  return reply(200, { factorId: enrolled.data.id, qrCode: qrCodeImageSrc(enrolled.data.totp.qr_code), secret: enrolled.data.totp.secret });
 }
 
 /** DELETE /api/admin/mfa/factors?id= */
