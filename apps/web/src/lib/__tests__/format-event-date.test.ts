@@ -9,4 +9,6 @@ test('past events show their date, never a negative number of days', () => {
   assert.equal(formatEventDateLabel('2026-12-23T18:00:00Z', now), 'Today');
   assert.equal(formatEventDateLabel('2026-12-24T18:00:00Z', now), 'Tomorrow');
   assert.equal(formatEventDateLabel('2026-12-26T12:00:00Z', now), '3 days');
+  assert.equal(formatEventDateLabel('2026-12-24T09:00:00Z', now), 'Tomorrow');
+  assert.equal(formatEventDateLabel('2026-12-23T09:00:00Z', now), 'Today');
 });

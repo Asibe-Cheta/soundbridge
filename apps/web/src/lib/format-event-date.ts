@@ -4,7 +4,9 @@
  */
 export function formatEventDateLabel(dateString: string, now = new Date()): string {
   const date = new Date(dateString);
-  const diffDays = Math.ceil((date.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+  // Whole calendar days, not 24-hour blocks: an event later today is "Today", not "Tomorrow".
+  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((midnight(date) - midnight(now)) / (1000 * 60 * 60 * 24));
 
   if (diffDays < 0) {
     return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
