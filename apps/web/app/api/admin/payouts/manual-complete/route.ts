@@ -6,7 +6,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin, isAdminAccessDenied } from '@/src/lib/admin-auth';
-import { requireFreshMfa } from '@/src/lib/admin-mfa';
+import { requireRecentAdminCode } from '@/src/lib/admin-mfa';
 import { completePayoutRequestBalanceDeduction } from '@/src/lib/payouts/complete-payout-request-balance';
 import { sendPayoutReceiptEmail } from '@/src/lib/payouts/send-payout-receipt-email';
 import { SendGridService } from '@/src/lib/sendgrid-service';
@@ -32,9 +32,9 @@ export async function POST(request: NextRequest) {
     }
 
     const supabase = admin.serviceClient;
-    const mfa = await requireFreshMfa(supabase, admin.userId);
+    const mfa = await requireRecentAdminCode(admin, 'payout_manual_complete');
     if (mfa.ok === false) {
-      return NextResponse.json({ success: false, error: mfa.error }, { status: mfa.status, headers: corsHeaders });
+      return NextResponse.json({ success: false, error: mfa.error, action: mfa.action }, { status: mfa.status, headers: corsHeaders });
     }
     const body = await request.json().catch(() => ({}));
     const payoutRequestId = body?.payout_request_id;

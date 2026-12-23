@@ -13,6 +13,7 @@ import {
   resolveAdminBulkEmailRecipients,
 } from '@/src/lib/admin-bulk-email-recipients';
 import { waitlistBroadcastSecretError } from '@/src/lib/waitlist-broadcast-secret-check';
+import { requireRecentAdminCode } from '@/src/lib/admin-mfa';
 
 const ADMIN_ROLES = ['admin', 'super_admin'] as const;
 const CONFIRM_PHRASE = 'ADMIN_BULK_EMAIL_SEND_NOW';
@@ -33,6 +34,10 @@ export async function POST(request: NextRequest) {
     const adminCheck = await requireAdmin(request, ADMIN_ROLES);
     if (isAdminAccessDenied(adminCheck)) {
       return NextResponse.json({ error: adminCheck.error }, { status: adminCheck.status });
+    }
+    const recentCode = await requireRecentAdminCode(adminCheck, 'bulk_email');
+    if (recentCode.ok === false) {
+      return NextResponse.json({ error: recentCode.error, action: recentCode.action }, { status: recentCode.status });
     }
 
     const secretErr = waitlistBroadcastSecretError(request);

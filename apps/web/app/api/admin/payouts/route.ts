@@ -9,7 +9,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin, isAdminAccessDenied } from '@/src/lib/admin-auth';
-import { requireFreshMfa } from '@/src/lib/admin-mfa';
+import { requireRecentAdminCode } from '@/src/lib/admin-mfa';
 import { decryptSecret } from '@/src/lib/encryption';
 import { createFincraTransfer, isFincraCurrency } from '@/src/lib/fincra';
 import type { FincraApiExchange } from '@/src/lib/fincra-api-exchange';
@@ -197,9 +197,9 @@ export async function POST(request: NextRequest) {
     const supabase = admin.serviceClient;
     const userId = admin.userId;
 
-    const mfa = await requireFreshMfa(supabase, userId);
+    const mfa = await requireRecentAdminCode(admin, 'payout_send');
     if (mfa.ok === false) {
-      return NextResponse.json({ error: mfa.error }, { status: mfa.status, headers: corsHeaders });
+      return NextResponse.json({ error: mfa.error, action: mfa.action }, { status: mfa.status, headers: corsHeaders });
     }
 
     // Pause state is checked per-rail, below, once the request's rail is known --

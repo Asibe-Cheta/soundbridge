@@ -10,7 +10,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/src/lib/admin-auth';
 import { decryptSecret } from '@/src/lib/encryption';
-import { requireFreshMfa } from '@/src/lib/admin-mfa';
+import { requireRecentAdminCode } from '@/src/lib/admin-mfa';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -54,9 +54,9 @@ export async function GET(
   if (admin.userId !== SOLE_BANK_DETAILS_VIEWER_ID) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403, headers: CORS });
   }
-  const mfa = await requireFreshMfa(admin.serviceClient, admin.userId);
+  const mfa = await requireRecentAdminCode(admin, 'payout_bank_details_reveal');
   if (mfa.ok === false) {
-    return NextResponse.json({ error: mfa.error }, { status: mfa.status, headers: CORS });
+    return NextResponse.json({ error: mfa.error, action: mfa.action }, { status: mfa.status, headers: CORS });
   }
 
   const { id: payoutRequestId } = await params;

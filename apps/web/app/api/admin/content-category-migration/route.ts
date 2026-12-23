@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServiceClient } from '@/src/lib/supabase';
 import { getSupabaseRouteClient } from '@/src/lib/api-auth';
+import { checkAdminSessionCode } from '@/src/lib/admin-auth';
 import {
   PODCAST_MIN_DURATION_SECONDS,
   AUDIOBOOK_MIN_DURATION_SECONDS,
@@ -8,7 +9,7 @@ import {
 
 export async function GET(request: NextRequest) {
   try {
-    const { user, error: authError } = await getSupabaseRouteClient(request, true);
+    const { user, error: authError, accessToken } = await getSupabaseRouteClient(request, true);
     if (authError || !user) {
       return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
     }
@@ -28,6 +29,12 @@ export async function GET(request: NextRequest) {
 
     if (!isAdmin) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
+    // SB-5: same role check as before; only the code requirement is added (does nothing while ADMIN_MFA_ENFORCED is off).
+    const codeDenied = await checkAdminSessionCode({ userId: user.id, serviceClient: service, accessToken });
+    if (codeDenied) {
+      return NextResponse.json({ error: codeDenied.error }, { status: codeDenied.status });
     }
 
     const [{ count: podcastMiscategorised }, { count: audiobookMiscategorised }] = await Promise.all([

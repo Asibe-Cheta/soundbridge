@@ -11,10 +11,11 @@ const EXPECTED_HREFS = [
   '/admin/surveys/notifications',
   '/admin/product/growth-retention',
   '/admin/product/engagement',
+  '/admin/security', // SB-5: product viewers set up their own admin code
 ];
 
-test('PRODUCT_VIEWER_PAGES has exactly the 8 approved pages (6 v1 + 2 v2)', () => {
-  assert.equal(PRODUCT_VIEWER_PAGES.length, 8);
+test('PRODUCT_VIEWER_PAGES has exactly the 9 approved pages (6 v1 + 2 v2 + Security)', () => {
+  assert.equal(PRODUCT_VIEWER_PAGES.length, 9);
   assert.deepEqual(
     PRODUCT_VIEWER_PAGES.map((p) => p.href).sort(),
     [...EXPECTED_HREFS].sort(),

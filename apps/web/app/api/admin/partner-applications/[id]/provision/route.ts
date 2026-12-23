@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { isAdminAccessDenied, requireAdmin } from '@/src/lib/admin-auth';
+import { requireRecentAdminCode } from '@/src/lib/admin-mfa';
 
 const REFERRAL_INSTITUTION = 'referral_partner';
 
@@ -48,6 +49,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const admin = await requireAdmin(request);
   if (isAdminAccessDenied(admin)) {
     return NextResponse.json({ error: admin.error }, { status: admin.status });
+  }
+  const recentCode = await requireRecentAdminCode(admin, 'partner_provision');
+  if (recentCode.ok === false) {
+    return NextResponse.json({ error: recentCode.error, action: recentCode.action }, { status: recentCode.status });
   }
 
   const { id } = await params;

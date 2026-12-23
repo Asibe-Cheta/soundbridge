@@ -10,6 +10,8 @@ export interface SupabaseRouteAuth {
   user: User | null;
   error: Error | null;
   mode: AuthMode;
+  /** The signed-in user's access token, already checked by getUser(). Used to read its sign-in level (aal). */
+  accessToken?: string | null;
 }
 
 const BEARER_HEADER_KEYS = [
@@ -32,6 +34,7 @@ export async function getSupabaseRouteClient(request: NextRequest, requireAuth =
   let supabase: SupabaseClient<any>;
   let user: User | null = null;
   let authError: Error | null = null;
+  let cookieAccessToken: string | null = null;
 
   // Check for bearer token in any of the supported headers
   let token: string | null = null;
@@ -109,6 +112,10 @@ export async function getSupabaseRouteClient(request: NextRequest, requireAuth =
       const { data, error } = await supabase.auth.getUser();
       user = data?.user ?? null;
       authError = error ?? null;
+      if (user && !authError) {
+        // getUser() above checked this same session with the Auth server.
+        cookieAccessToken = (await supabase.auth.getSession()).data.session?.access_token ?? null;
+      }
       
       // Debug logging in development
       if (process.env.NODE_ENV === 'development' && (!user || authError)) {
@@ -169,6 +176,7 @@ export async function getSupabaseRouteClient(request: NextRequest, requireAuth =
     user,
     error: authError,
     mode,
+    accessToken: mode === 'bearer' ? token : cookieAccessToken,
   };
 }
 
