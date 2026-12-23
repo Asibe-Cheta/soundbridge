@@ -67,15 +67,38 @@ export async function GET(
       peak_view_hour: null,
     }) as EventAnalyticsRow;
 
+    // Sales come from the tickets themselves, so refunds are left out and currencies stay apart.
+    const { data: ticketRows, error: ticketsError } = await supabase
+      .from('purchased_event_tickets')
+      .select('quantity, amount_paid, organizer_amount, currency')
+      .eq('event_id', eventId)
+      .in('status', ['active', 'used']);
+    if (ticketsError) {
+      return NextResponse.json({ error: 'Failed to load analytics' }, { status: 500, headers: corsHeaders });
+    }
+    const sales: Record<string, { currency: string; paid_minor: number; organiser_minor: number }> = {};
+    let ticketsSold = 0;
+    for (const t of ticketRows ?? []) {
+      ticketsSold += t.quantity ?? 1;
+      const entry = (sales[t.currency] ??= { currency: t.currency, paid_minor: 0, organiser_minor: 0 });
+      entry.paid_minor += Math.round(Number(t.amount_paid) * 100);
+      entry.organiser_minor += Math.round(Number(t.organizer_amount) * 100);
+    }
+    const ticket_sales_by_currency = Object.values(sales).map((s) => ({
+      currency: s.currency, paid: s.paid_minor / 100, organiser: s.organiser_minor / 100,
+    }));
+
     const sent = row.notifications_sent ?? 0;
     const opened = row.notifications_opened ?? 0;
     const views = row.event_page_views ?? 0;
-    const tickets = row.ticket_sales_count ?? 0;
+    const tickets = ticketsSold;
 
     return NextResponse.json(
       {
         data: {
           ...row,
+          ticket_sales_count: ticketsSold,
+          ticket_sales_by_currency,
           open_rate_percent: sent > 0 ? Math.round((opened / sent) * 1000) / 10 : 0,
           notification_to_view_rate_percent:
             sent > 0 ? Math.round((views / sent) * 1000) / 10 : 0,

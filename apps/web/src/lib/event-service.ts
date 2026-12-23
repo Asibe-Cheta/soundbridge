@@ -1,4 +1,5 @@
 import { createBrowserClient } from './supabase';
+import { deleteEventViaApi } from './event-delete-client';
 import type { Event, EventAttendee, EventFilters, EventCreateData } from './types/event';
 
 export class EventService {
@@ -356,34 +357,9 @@ export class EventService {
   }
 
   // Delete event
-  async deleteEvent(eventId: string): Promise<{ success: boolean; error: unknown }> {
-    try {
-      const { data: { user } } = await this.supabase.auth.getUser();
-      if (!user) {
-        return { success: false, error: 'Authentication required' };
-      }
-
-      // Verify user owns the event
-      const { data: existingEvent } = await this.supabase
-        .from('events')
-        .select('creator_id')
-        .eq('id', eventId)
-        .single();
-
-      if (!existingEvent || existingEvent.creator_id !== user.id) {
-        return { success: false, error: 'Unauthorized' };
-      }
-
-      const { error } = await this.supabase
-        .from('events')
-        .delete()
-        .eq('id', eventId);
-
-      return { success: !error, error };
-    } catch (error) {
-      return { success: false, error };
-    }
+  async deleteEvent(eventId: string): Promise<{ success: boolean; error: unknown }> {    return deleteEventViaApi(eventId);
   }
+
 
   // RSVP to event
   async rsvpToEvent(eventId: string, status: 'attending' | 'interested' | 'not_going'): Promise<{ success: boolean; error: unknown }> {

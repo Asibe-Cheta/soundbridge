@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseRouteClient } from '@/src/lib/api-auth';
 import { createServiceClient } from '@/src/lib/supabase';
 import { notifyEventPostponed, didEventDateChange } from '@/src/lib/event-lifecycle-notifications';
+import { EVENT_HAS_TICKETS_CODE, eventHasTicketsMessage, isEventHasTicketsError } from '@/src/lib/event-delete';
 
 // Same mapping POST /api/events applies before insert — kept identical so an edit form
 // reusing the creation form's category picker (mobile-friendly labels) doesn't need its
@@ -411,7 +412,7 @@ export async function DELETE(
     // Verify user owns the event
     const { data: existingEvent, error: fetchError } = await supabase
       .from('events')
-      .select('creator_id')
+      .select('creator_id, event_date')
       .eq('id', resolvedParams.id)
       .single();
 
@@ -429,43 +430,44 @@ export async function DELETE(
       );
     }
 
-    // Check for purchased tickets before allowing deletion
-    const { data: purchasedTickets, error: ticketsError } = await supabase
+    // Tickets of any status are money records, so an event with any sold ticket is kept.
+    // Counted with the service client: the organiser's own view could miss rows.
+    const service = createServiceClient();
+    const { count: ticketCount, error: ticketsError } = await service
       .from('purchased_event_tickets')
-      .select('id, payment_intent_id, amount_paid, currency, status, user_id')
-      .eq('event_id', resolvedParams.id)
-      .in('status', ['active', 'used']);
+      .select('id', { count: 'exact', head: true })
+      .eq('event_id', resolvedParams.id);
 
     if (ticketsError) {
       console.error('Error checking for purchased tickets:', ticketsError);
       return NextResponse.json(
-        { error: 'Failed to check for purchased tickets' },
+        { error: 'Could not delete this event. Please try again.' },
         { status: 500 }
       );
     }
 
-    // If tickets exist, require cancellation flow instead of direct deletion
-    if (purchasedTickets && purchasedTickets.length > 0) {
-      return NextResponse.json(
-        {
-          error: 'Cannot delete event with purchased tickets. Use cancellation endpoint instead.',
-          purchasedTicketsCount: purchasedTickets.length,
-          requiresCancellation: true
-        },
-        { status: 400 }
-      );
-    }
+    const refuse = () => NextResponse.json(
+      {
+        error: eventHasTicketsMessage(existingEvent.event_date),
+        code: EVENT_HAS_TICKETS_CODE,
+        purchasedTicketsCount: ticketCount ?? undefined,
+      },
+      { status: 409 }
+    );
 
-    // Proceed with deletion only if no tickets have been purchased
+    if ((ticketCount ?? 0) > 0) return refuse();
+
     const { error: deleteError } = await supabase
       .from('events')
       .delete()
       .eq('id', resolvedParams.id);
 
     if (deleteError) {
+      // A ticket bought a moment ago: the database refuses too.
+      if (isEventHasTicketsError(deleteError)) return refuse();
       console.error('Event delete error:', deleteError);
       return NextResponse.json(
-        { error: 'Failed to delete event' },
+        { error: 'Could not delete this event. Please try again.' },
         { status: 500 }
       );
     }

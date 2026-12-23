@@ -1,4 +1,5 @@
 import { createBrowserClient } from './supabase';
+import { deleteEventViaApi } from './event-delete-client';
 
 export interface DashboardStats {
   totalPlays: number;
@@ -523,38 +524,11 @@ export class DashboardService {
    * Delete an event
    */
   async deleteEvent(eventId: string, userId: string): Promise<{ error: unknown }> {
-    try {
-      // Verify user owns the event
-      const { data: event, error: fetchError } = await this.supabase
-        .from('events')
-        .select('creator_id')
-        .eq('id', eventId)
-        .single();
-
-      if (fetchError || !event) {
-        return { error: 'Event not found' };
-      }
-
-      if (event.creator_id !== userId) {
-        return { error: 'Unauthorized' };
-      }
-
-      const { error } = await this.supabase
-        .from('events')
-        .delete()
-        .eq('id', eventId);
-
-      if (error) {
-        console.error('Error deleting event:', error);
-        return { error };
-      }
-
-      return { error: null };
-    } catch (error) {
-      console.error('Unexpected error deleting event:', error);
-      return { error };
-    }
+    // userId is checked by the server.
+    const result = await deleteEventViaApi(eventId);
+    return { error: result.success ? null : result.error };
   }
+
 
   /**
    * Get analytics data

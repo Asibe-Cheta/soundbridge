@@ -306,8 +306,8 @@ export function useDashboard() {
       const { error } = await dashboardService.deleteEvent(eventId, user.id);
 
       if (error) {
-        setEventsError('Failed to delete event');
-        return { success: false };
+        setEventsError(typeof error === 'string' ? error : 'Failed to delete event');
+        return { success: false, error };
       }
 
       // Remove event from local state
