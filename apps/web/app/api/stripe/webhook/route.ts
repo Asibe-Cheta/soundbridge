@@ -819,6 +819,15 @@ async function handleRefundProcessed(
     // Find refund record by payment intent
     const paymentIntentId = charge.payment_intent as string;
 
+    // A part refund leaves the ticket valid.
+    if (paymentIntentId && charge.refunded) {
+      const { error: ticketError } = await supabase
+        .from('purchased_event_tickets')
+        .update({ status: 'refunded' })
+        .eq('payment_intent_id', paymentIntentId);
+      if (ticketError) console.error('Event ticket not marked refunded:', paymentIntentId, ticketError.message);
+    }
+
     if (paymentIntentId) {
       // Update refund record if exists (legacy)
       const { data: refunds } = await supabase
@@ -858,62 +867,28 @@ async function handleRefundCreated(
 
     console.log(`💳 Processing refund webhook: ${refund.id} for payment intent: ${paymentIntentId}`);
 
-    // Update purchased_event_tickets if this is an event ticket refund
-    const { data: ticket, error: ticketError } = await supabase
-      .from('purchased_event_tickets')
+    // Check legacy ticket_purchases table
+    const { data: legacyTicket, error: legacyError } = await supabase
+      .from('ticket_purchases')
       .select('id, status')
-      .eq('payment_intent_id', paymentIntentId)
+      .eq('stripe_payment_intent_id', paymentIntentId)
       .single();
 
-    if (ticket && !ticketError) {
-      // Update ticket status to refunded
-      const { error: updateError } = await supabase
-        .from('purchased_event_tickets')
+    if (legacyTicket && !legacyError) {
+      await supabase
+        .from('ticket_purchases')
         .update({
           status: 'refunded',
           refund_id: refund.id,
           refunded_at: new Date(refund.created * 1000).toISOString(),
-          refund_amount: refund.amount / 100,
-          metadata: {
-            refund_id: refund.id,
-            refunded_at: new Date(refund.created * 1000).toISOString(),
-            refund_amount: refund.amount / 100,
-            refund_status: refund.status,
-            refund_reason: refund.reason
-          },
+          refund_amount: refund.amount / 100, // Convert from cents to decimal
           updated_at: new Date().toISOString()
         })
-        .eq('payment_intent_id', paymentIntentId);
+        .eq('stripe_payment_intent_id', paymentIntentId);
 
-      if (updateError) {
-        console.error('❌ Failed to update ticket refund status:', updateError);
-      } else {
-        console.log(`✅ Event ticket ${ticket.id} marked as refunded`);
-      }
+      console.log(`✅ Legacy ticket purchase ${legacyTicket.id} marked as refunded`);
     } else {
-      // Check legacy ticket_purchases table
-      const { data: legacyTicket, error: legacyError } = await supabase
-        .from('ticket_purchases')
-        .select('id, status')
-        .eq('stripe_payment_intent_id', paymentIntentId)
-        .single();
-
-      if (legacyTicket && !legacyError) {
-        await supabase
-          .from('ticket_purchases')
-          .update({
-            status: 'refunded',
-            refund_id: refund.id,
-            refunded_at: new Date(refund.created * 1000).toISOString(),
-            refund_amount: refund.amount / 100, // Convert from cents to decimal
-            updated_at: new Date().toISOString()
-          })
-          .eq('stripe_payment_intent_id', paymentIntentId);
-
-        console.log(`✅ Legacy ticket purchase ${legacyTicket.id} marked as refunded`);
-      } else {
-        console.log(`ℹ️ No ticket found for payment intent ${paymentIntentId} - may be subscription refund`);
-      }
+      console.log(`ℹ️ No ticket found for payment intent ${paymentIntentId} - may be subscription refund`);
     }
   } catch (error) {
     console.error('❌ Error handling refund created:', error);
