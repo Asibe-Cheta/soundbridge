@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin, requireAdminOrProductViewer } from '@/src/lib/admin-auth';
+import { requireAdmin, requireAdminOrProductViewer, isAdminAccessDenied } from '@/src/lib/admin-auth';
+import { deleteCuratedOpportunity } from '@/src/lib/admin-mobile-actions';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 };
 
@@ -90,4 +91,14 @@ export async function POST(request: NextRequest) {
   }
 
   return NextResponse.json({ success: true, opportunity: data }, { headers: CORS });
+}
+
+/** DELETE /api/admin/curated-opportunities?id=<id> (used by the mobile app's admin screen). */
+export async function DELETE(request: NextRequest) {
+  const admin = await requireAdmin(request);
+  if (isAdminAccessDenied(admin)) {
+    return NextResponse.json({ error: admin.error }, { status: admin.status, headers: CORS });
+  }
+  const result = await deleteCuratedOpportunity(admin.serviceClient, request.nextUrl.searchParams.get('id'));
+  return NextResponse.json(result.body, { status: result.status, headers: CORS });
 }
