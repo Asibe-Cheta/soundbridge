@@ -6,6 +6,7 @@ import { Elements, PaymentElement, useStripe, useElements } from '@stripe/react-
 import { useAuth } from '@/src/contexts/AuthContext';
 import { getStripeJsPromise } from '@/src/lib/stripe-js-client';
 import { PayPalCheckoutButton } from '@/src/components/payments/PayPalCheckoutButton';
+import { PAYPAL_CHECKOUT_ENABLED } from '@/src/lib/payment-options';
 
 const stripePromise = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY ? getStripeJsPromise() : null;
 
@@ -275,7 +276,7 @@ export function ContentPurchaseModal({
                 </div>
               )}
 
-              {!alreadyOwns && !booting && !(loadError && provider === 'card') && (
+              {PAYPAL_CHECKOUT_ENABLED && !alreadyOwns && !booting && !(loadError && provider === 'card') && (
                 <div className="flex justify-center gap-2 mb-3">
                   {(['card', 'paypal'] as const).map((p) => (
                     <button

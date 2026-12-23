@@ -10,6 +10,7 @@ import { Heart, Loader2, Music, Pause, Play, Sparkles } from 'lucide-react';
 import { getStripeJsPromise } from '@/src/lib/stripe-js-client';
 import { persistCommunityEntryCreatorClient } from '@/src/lib/community-entry';
 import { PayPalCheckoutButton } from '@/src/components/payments/PayPalCheckoutButton';
+import { PAYPAL_CHECKOUT_ENABLED } from '@/src/lib/payment-options';
 import { Playfair_Display } from 'next/font/google';
 
 const playfair = Playfair_Display({ subsets: ['latin'], weight: ['700'] });
@@ -640,22 +641,24 @@ export function FanLandingClient({
                 </div>
                 {tipError && <p className="text-sm text-red-400">{tipError}</p>}
 
-                <div className="flex justify-center gap-2">
-                  {(['card', 'paypal'] as const).map((p) => (
-                    <button
-                      key={p}
-                      type="button"
-                      onClick={() => setProvider(p)}
-                      className={`rounded-lg px-4 py-1.5 text-xs font-medium transition ${
-                        provider === p
-                          ? 'bg-white/15 text-white'
-                          : 'border border-white/10 bg-transparent text-gray-400 hover:bg-white/5'
-                      }`}
-                    >
-                      {p === 'card' ? 'Card' : 'PayPal'}
-                    </button>
-                  ))}
-                </div>
+                {PAYPAL_CHECKOUT_ENABLED && (
+                  <div className="flex justify-center gap-2">
+                    {(['card', 'paypal'] as const).map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => setProvider(p)}
+                        className={`rounded-lg px-4 py-1.5 text-xs font-medium transition ${
+                          provider === p
+                            ? 'bg-white/15 text-white'
+                            : 'border border-white/10 bg-transparent text-gray-400 hover:bg-white/5'
+                        }`}
+                      >
+                        {p === 'card' ? 'Card' : 'PayPal'}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 {provider === 'card' ? (
                   <button

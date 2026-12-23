@@ -5,6 +5,7 @@ import { Elements, PaymentElement, useElements, useStripe } from '@stripe/react-
 import { loadStripe } from '@stripe/stripe-js';
 import { useTheme } from '@/src/contexts/ThemeContext';
 import { PayPalCheckoutButton } from '@/src/components/payments/PayPalCheckoutButton';
+import { PAYPAL_CHECKOUT_ENABLED } from '@/src/lib/payment-options';
 
 type SessionPayload = {
   id: string;
@@ -191,22 +192,24 @@ export default function RequestRoomPublicClient({
               </label>
               {error ? <p className={isDark ? 'text-sm text-red-300' : 'text-sm text-red-600'}>{error}</p> : null}
 
-              <div className="flex justify-center gap-2">
-                {(['card', 'paypal'] as const).map((p) => (
-                  <button
-                    key={p}
-                    type="button"
-                    onClick={() => setProvider(p)}
-                    className={
-                      isDark
-                        ? `rounded-lg px-4 py-1.5 text-xs font-medium transition ${provider === p ? 'bg-white/15 text-white' : 'border border-white/10 bg-transparent text-white/60 hover:bg-white/5'}`
-                        : `rounded-lg px-4 py-1.5 text-xs font-medium transition ${provider === p ? 'bg-slate-900 text-white' : 'border border-slate-300 bg-transparent text-slate-500 hover:bg-slate-50'}`
-                    }
-                  >
-                    {p === 'card' ? 'Card' : 'PayPal'}
-                  </button>
-                ))}
-              </div>
+              {PAYPAL_CHECKOUT_ENABLED && (
+                <div className="flex justify-center gap-2">
+                  {(['card', 'paypal'] as const).map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => setProvider(p)}
+                      className={
+                        isDark
+                          ? `rounded-lg px-4 py-1.5 text-xs font-medium transition ${provider === p ? 'bg-white/15 text-white' : 'border border-white/10 bg-transparent text-white/60 hover:bg-white/5'}`
+                          : `rounded-lg px-4 py-1.5 text-xs font-medium transition ${provider === p ? 'bg-slate-900 text-white' : 'border border-slate-300 bg-transparent text-slate-500 hover:bg-slate-50'}`
+                      }
+                    >
+                      {p === 'card' ? 'Card' : 'PayPal'}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {provider === 'card' ? (
                 <button
