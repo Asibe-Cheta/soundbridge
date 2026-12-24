@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Loader2, Users } from 'lucide-react';
 import { fetchWithSupabaseAuth } from '@/src/lib/fetch-with-supabase-auth';
 
@@ -23,6 +23,11 @@ export function JoinCommunityButton({
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
+  // Keep the latest callback in a ref so a parent passing a new inline function on every
+  // render doesn't re-run the membership check (that caused the button to load twice).
+  const onMembershipChangeRef = useRef(onMembershipChange);
+  onMembershipChangeRef.current = onMembershipChange;
+
   const loadMembership = useCallback(async () => {
     setLoading(true);
     try {
@@ -32,13 +37,13 @@ export function JoinCommunityButton({
       const json = await res.json();
       const member = Boolean(json?.is_member);
       setIsMember(member);
-      onMembershipChange?.(member);
+      onMembershipChangeRef.current?.(member);
     } catch {
       setIsMember(false);
     } finally {
       setLoading(false);
     }
-  }, [creatorId, onMembershipChange]);
+  }, [creatorId]);
 
   useEffect(() => {
     loadMembership();
