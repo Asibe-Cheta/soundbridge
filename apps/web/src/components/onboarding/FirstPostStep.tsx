@@ -7,6 +7,7 @@ import { useAuth } from '@/src/contexts/AuthContext';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, ArrowLeft, Loader2, Clock, Users } from 'lucide-react';
 import { fetchJsonWithAuth } from '@/src/lib/fetchWithAuth';
+import { createFirstPostPublisher } from '@/src/lib/onboarding-first-post';
 
 const EVENT_TYPE_LABELS: Record<string, string> = {
   concerts: 'Concerts & Live Music',
@@ -79,6 +80,8 @@ export function FirstPostStep({ isOpen, onComplete, onBack }: FirstPostStepProps
     preferred_event_types?: string[];
   } | null>(null);
   const initialTemplateSet = useRef(false);
+  // Posts the first post at most once, including the delayed retry below.
+  const publishFirstPost = useRef(createFirstPostPublisher(fetchJsonWithAuth)).current;
 
   const userType = onboardingState.onboardingUserType;
   const CHAR_LIMIT = 280;
@@ -87,7 +90,7 @@ export function FirstPostStep({ isOpen, onComplete, onBack }: FirstPostStepProps
     if (!user?.id) return;
     try {
       const res = await fetchJsonWithAuth('/api/user/onboarding-status', { method: 'GET' });
-      const p = res?.profile;
+      const p = res?.data?.profile;
       if (p) {
         setProfile({
           display_name: p.display_name,
@@ -148,20 +151,8 @@ export function FirstPostStep({ isOpen, onComplete, onBack }: FirstPostStepProps
     content.length <= CHAR_LIMIT;
 
   const publishPost = async (): Promise<boolean> => {
-    try {
-      const res = await fetchJsonWithAuth('/api/posts', {
-        method: 'POST',
-        body: JSON.stringify({
-          content: trimmed,
-          visibility: 'public',
-          post_type: 'update',
-          ...(imageUrl ? { image_urls: [imageUrl] } : {}),
-        }),
-      });
-      return !!res?.success;
-    } catch {
-      return false;
-    }
+    if (!user?.id) return false;
+    return publishFirstPost({ userId: user.id, content: trimmed, imageUrl });
   };
 
   const handlePublish = async () => {
