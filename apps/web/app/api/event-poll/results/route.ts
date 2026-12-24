@@ -5,11 +5,8 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
-  const supabase = await getSupabaseRouteClient(request);
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
+  // getSupabaseRouteClient already checked the session (bearer or cookie) with the Auth server.
+  const { supabase, user, error: authError } = await getSupabaseRouteClient(request);
 
   if (authError || !user) {
     return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
@@ -32,11 +29,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const supabase = await getSupabaseRouteClient(request);
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
+  // getSupabaseRouteClient already checked the session (bearer or cookie) with the Auth server.
+  const { supabase, user, error: authError } = await getSupabaseRouteClient(request);
 
   if (authError || !user) {
     return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
