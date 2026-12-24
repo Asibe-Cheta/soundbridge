@@ -91,7 +91,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Create connection request
-    const { data: request, error: requestError } = await supabase
+    const { data: connectionRequest, error: requestError } = await supabase
       .from('connection_requests')
       .insert({
         requester_id: user.id,
@@ -124,7 +124,7 @@ export async function POST(request: NextRequest) {
     notifyConnectionRequest(
       recipient_id,
       requesterName,
-      request.id,
+      connectionRequest.id,
       user.id,
       requesterProfile?.username ?? null,
       {
@@ -136,17 +136,17 @@ export async function POST(request: NextRequest) {
       // Don't fail the request if notification fails
     });
 
-    console.log('✅ Connection request created:', request.id);
+    console.log('✅ Connection request created:', connectionRequest.id);
 
     return NextResponse.json(
       {
         success: true,
         data: {
           request: {
-            id: request.id,
-            recipient_id: request.recipient_id,
-            status: request.status,
-            created_at: request.created_at,
+            id: connectionRequest.id,
+            recipient_id: connectionRequest.recipient_id,
+            status: connectionRequest.status,
+            created_at: connectionRequest.created_at,
           },
         },
       },

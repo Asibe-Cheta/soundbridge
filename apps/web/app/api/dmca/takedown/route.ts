@@ -270,10 +270,11 @@ async function sendAdminNotification(notification: {
   requestType: string;
 }) {
   try {
+    const supabase = getSupabase();
     // Get admin users
     const { data: admins } = await supabase
       .from('profiles')
-      .select('email, display_name')
+      .select('display_name')
       .in('role', ['admin', 'legal_admin', 'moderator'] as any) as { data: any; error: any };
     
     if (admins && admins.length > 0) {

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createRouteHandlerClient } from '@supabase/auth-helpers-nextjs';
 import { cookies } from 'next/headers';
-import { uploadValidationService } from '../../../../src/lib/upload-validation';
+import { UploadValidationService, uploadValidationService } from '../../../../src/lib/upload-validation';
 import type { UploadValidationRequest } from '../../../../src/lib/types/upload-validation';
 import {
   effectiveTierToValidationTier,
