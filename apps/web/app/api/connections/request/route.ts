@@ -5,7 +5,7 @@
  * 
  * Request Body:
  * {
- *   "recipient_id": "user-uuid",
+ *   "recipient_id": "user-uuid",   (the phone app sends this as "to_user_id"; both are accepted)
  *   "message": "Optional message with request"
  * }
  */
@@ -43,7 +43,11 @@ export async function POST(request: NextRequest) {
 
     // Parse request body
     const body = await request.json();
-    const { recipient_id, message } = body;
+    // The phone app sends the person's id as `to_user_id` (networkService.sendConnectionRequest);
+    // the website's name for it is `recipient_id`. Accept either.
+    const { message } = body;
+    const rawRecipient = body?.recipient_id ?? body?.to_user_id;
+    const recipient_id = typeof rawRecipient === 'string' ? rawRecipient : undefined;
 
     // Validation
     if (!recipient_id) {
