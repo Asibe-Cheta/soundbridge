@@ -57,7 +57,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       title,
       description,
       duration,
-      cover_image_url,
+      cover_art_url,
       genre,
       updated_at,
       creator:profiles!audio_tracks_creator_id_fkey(
@@ -82,7 +82,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     track.description?.trim() ||
     track.creator?.bio?.trim() ||
     `Listen to "${track.title}" by ${creatorName} on SoundBridge.`;
-  const imageUrl = toAbsoluteUrl(track.cover_image_url || track.creator?.avatar_url || undefined);
+  const imageUrl = toAbsoluteUrl(track.cover_art_url || track.creator?.avatar_url || undefined);
 
   return {
     title: `${track.title} by ${creatorName} — SoundBridge`,
@@ -175,7 +175,7 @@ export default async function TrackPage({ params }: Props) {
     (track as { description?: string | null }).description?.trim() ||
     `Listen to "${track.title}" by ${creatorName} on SoundBridge.`;
   const imageUrl = toAbsoluteUrl(
-    (track as { cover_image_url?: string | null }).cover_image_url ||
+    track.cover_art_url ||
       (track.creator as { avatar_url?: string | null })?.avatar_url ||
       undefined
   );
@@ -248,9 +248,9 @@ export default async function TrackPage({ params }: Props) {
       <div className="max-w-2xl w-full">
         <div className="bg-gray-800/50 backdrop-blur-lg rounded-2xl p-8 shadow-2xl">
           {/* Cover Image */}
-          {track.cover_image_url && (
+          {track.cover_art_url && (
             <img
-              src={track.cover_image_url}
+              src={track.cover_art_url}
               alt={`${track.title} cover art`}
               className="w-64 h-64 mx-auto rounded-xl shadow-lg mb-6 object-cover"
             />
@@ -332,9 +332,7 @@ export default async function TrackPage({ params }: Props) {
             price={Number((track as { price?: number | null }).price ?? 0)}
             currency={(track as { currency?: string | null }).currency || 'USD'}
             coverUrl={
-              (track as { cover_image_url?: string | null }).cover_image_url ||
-              (track as { cover_art_url?: string | null }).cover_art_url ||
-              null
+              track.cover_art_url || null
             }
             creatorLabel={creatorName}
             isOwner={isOwner}

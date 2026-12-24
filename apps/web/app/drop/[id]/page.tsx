@@ -27,7 +27,7 @@ async function getDropTrack(id: string) {
       title,
       description,
       duration,
-      cover_image_url,
+      cover_art_url,
       creator:profiles!audio_tracks_creator_id_fkey(
         username,
         display_name,
@@ -56,7 +56,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     track.description?.trim() ||
     track.creator?.bio?.trim() ||
     `Listen to "${track.title}" by ${creatorName} on SoundBridge.`;
-  const imageUrl = toAbsoluteUrl(track.cover_image_url || track.creator?.avatar_url || undefined);
+  const imageUrl = toAbsoluteUrl(track.cover_art_url || track.creator?.avatar_url || undefined);
 
   return {
     title: `${track.title} by ${creatorName} — SoundBridge`,
@@ -88,7 +88,7 @@ export default async function DropPage({ params }: Props) {
     track.description?.trim() ||
     track.creator?.bio?.trim() ||
     `Listen to "${track.title}" by ${creatorName} on SoundBridge.`;
-  const imageUrl = toAbsoluteUrl(track.cover_image_url || track.creator?.avatar_url || undefined);
+  const imageUrl = toAbsoluteUrl(track.cover_art_url || track.creator?.avatar_url || undefined);
   const durationSeconds = Number(track.duration || 0);
   const durationIso =
     durationSeconds > 0
