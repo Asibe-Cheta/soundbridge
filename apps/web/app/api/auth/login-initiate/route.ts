@@ -156,10 +156,10 @@ export async function POST(request: NextRequest) {
 
     const userId = signInData.user.id;
 
-    // 3. Revoke credential-check session
+    // 3. Revoke only the credential-check session. scope 'local' ends just this session;
+    // the default ('global') would end every session the person has on other devices.
     const supabaseAdmin = getSupabaseAdmin();
-    await supabaseAdmin.auth.admin.signOut(userId, 'global');
-    await supabaseAnon.auth.signOut();
+    await supabaseAnon.auth.signOut({ scope: 'local' });
 
     console.log('Signed out after credential validation');
 

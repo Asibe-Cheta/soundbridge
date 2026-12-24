@@ -17,7 +17,7 @@ const OTHER_ID = '99999999-9999-4999-8999-999999999999';
 // here, so they get the same "invalid_credentials" as a wrong password, as on real Supabase.
 const PASSWORDS: Record<string, string> = { 'fan@example.test': 'right-pass' };
 
-type Call = { method: string; path: string };
+type Call = { method: string; path: string; scope: string | null; token: string | null };
 
 async function setup() {
   const { POST } = await import('../../../app/api/auth/login-initiate/route');
@@ -25,7 +25,8 @@ async function setup() {
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
     const method = init?.method ?? 'GET';
-    calls.push({ method, path: url.pathname });
+    const token = (new Headers(init?.headers).get('authorization') ?? '').replace('Bearer ', '') || null;
+    calls.push({ method, path: url.pathname, scope: url.searchParams.get('scope'), token });
     if (method === 'POST' && url.pathname === '/auth/v1/token') {
       const { email, password } = JSON.parse(String(init?.body));
       if (PASSWORDS[email] !== password) {
@@ -111,4 +112,15 @@ test('Google-only account: same answer, does not reveal the account exists', asy
 test('password-not-set account: same answer, does not reveal the account exists', async () => {
   const { login } = await setup();
   assertGenericRejection(await login('no-password@example.test', 'anything'), 'no-password@example.test');
+});
+
+test('a login does not end the person\'s other sessions: only the credential-check session is signed out', async () => {
+  const { login } = await setup();
+  const r = await login('fan@example.test', 'right-pass');
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const logouts = r.calls.filter((c) => c.path === '/auth/v1/logout');
+  // Exactly one sign-out, of the temporary session (its own token), with scope local.
+  assert.deepEqual(logouts.map((c) => ({ scope: c.scope, token: c.token })), [{ scope: 'local', token: 'access-token-fan' }]);
+  assert.ok(!r.calls.some((c) => c.scope === 'global' || c.scope === 'others'), 'never a global sign-out');
+  assert.ok(!r.calls.some((c) => c.path.startsWith('/auth/v1/admin/')), 'no admin sign-out');
 });
