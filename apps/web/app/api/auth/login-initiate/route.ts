@@ -124,8 +124,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    console.log('Request validated for email:', normalizedEmail);
-
     // 2. Validate credentials with anon client only (never signIn on service-role client)
     const supabaseAnon = getSupabaseAnon();
 
@@ -135,53 +133,15 @@ export async function POST(request: NextRequest) {
     });
 
     if (signInError || !signInData.user) {
-      console.error('Invalid credentials:', signInError?.message);
-
-      let authUser;
-      try {
-        const supabaseAdmin = getSupabaseAdmin();
-        const { data: listData, error: listError } = await supabaseAdmin.auth.admin.listUsers({
-          filter: `email.eq.${normalizedEmail}`,
-        });
-        if (listError) {
-          console.error('Error listing auth users:', listError);
-        } else {
-          const users = listData?.users || [];
-          authUser = users[0];
-        }
-      } catch (lookupError) {
-        console.error('Error during auth user lookup:', lookupError);
-      }
-
-      if (authUser) {
-        const providers = Array.isArray(authUser.app_metadata?.providers)
-          ? authUser.app_metadata.providers
-          : [];
-
-        // Email-confirmation gate removed at Justice's direction (2026-10-06) — Supabase's
-        // "Confirm email" project setting is temporarily off (SendGrid/email service both
-        // need renewal and can't send confirmation emails right now), and this block only
-        // ever ran as a nicer error message AFTER supabaseAnon.auth.signInWithPassword()
-        // above had already failed — Supabase's own project setting is the real gate on
-        // whether that call succeeds, this code never decided pass/fail by itself. Mobile's
-        // AuthScreen.tsx calls this route for login; leaving this in would keep showing
-        // "Email not confirmed" for anyone with email_confirmed_at still NULL from before
-        // the setting was flipped, even once Supabase itself lets their signInWithPassword
-        // through. Restore this block when "Confirm email" is turned back on.
-
-        if (!authUser.encrypted_password) {
-          const hasOAuthProvider = providers.some((provider: string) => provider !== 'email');
-          console.warn('Password not set for user:', authUser.id, 'providers:', providers);
-          return NextResponse.json(
-            {
-              success: false,
-              error: hasOAuthProvider ? 'OAuth-only account' : 'Password not set for this account',
-              code: hasOAuthProvider ? 'OAUTH_ONLY' : 'PASSWORD_NOT_SET',
-            },
-            { status: 401 }
-          );
-        }
-      }
+      // One answer for a wrong password, an unknown email and an account with no password
+      // (e.g. Google sign-up), so the response never reveals which emails have accounts.
+      // Nothing about any account is looked up or logged here.
+      // Email-confirmation gate removed at Justice's direction (2026-10-06) while Supabase's
+      // "Confirm email" setting is off. When it is turned back on, Supabase rejects the
+      // sign-in above with signInError.code === 'email_not_confirmed' (only after the
+      // password matched), so an EMAIL_UNCONFIRMED answer can be restored from that, with
+      // no account lookup. Mobile's AuthScreen.tsx already maps EMAIL_UNCONFIRMED.
+      console.warn('Login Initiate: credentials rejected:', signInError?.message ?? 'no user returned');
       return NextResponse.json(
         {
           success: false,
