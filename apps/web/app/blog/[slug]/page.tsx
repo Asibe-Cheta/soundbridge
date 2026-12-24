@@ -114,6 +114,7 @@ export default function BlogPostPage({ params }: { params: { slug: string } }) {
   const post = getBlogPost(params.slug);
   if (!post) return notFound();
 
+  const site = getSiteUrl();
   const relatedPosts = blogPosts.filter((p) => p.slug !== post.slug).slice(0, 3);
   const readMinutes = readingTime(post.content);
 

@@ -93,14 +93,6 @@ export async function PUT(request: NextRequest) {
       }
     }
     
-    if (error) {
-      console.error('Error updating location:', error);
-      return NextResponse.json(
-        { error: 'Failed to update location' },
-        { status: 500 }
-      );
-    }
-    
     console.log(`✅ Location updated for user ${user.id}`);
     
     return NextResponse.json({
