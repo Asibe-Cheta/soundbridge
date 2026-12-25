@@ -65,6 +65,10 @@
     {
       "path": "/api/cron/institutional-access-expiry",
       "schedule": "0 1 * * *"
+    },
+    {
+      "path": "/api/cron/christmas-push",
+      "schedule": "*/15 * * * *"
     }
   ]
 }
