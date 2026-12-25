@@ -414,7 +414,7 @@ export async function notifyConnectionRequest(
     title: 'New Connection Request',
     message: `${requesterName} wants to connect with you`,
     relatedId: requestId,
-    actionUrl: '/network',
+    actionUrl: '/network?tab=requests',
     actorUserId: requesterUserId,
     actorUsername: requesterUsername ?? null,
     pushTitle: opts?.pushTitle,
