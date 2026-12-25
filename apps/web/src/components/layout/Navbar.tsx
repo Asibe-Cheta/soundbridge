@@ -6,6 +6,7 @@ import Image from 'next/image';
 import { useRouter, usePathname } from 'next/navigation';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { ThemeToggle } from '@/src/components/ui/ThemeToggle';
+import { NetworkBadge, usePendingInvitations } from '@/src/components/connections/NetworkBadge';
 import SearchDropdown from '@/src/components/search/SearchDropdown';
 import { User, Bell, Settings, LogOut, Search, Home, Menu, X, Upload, Calendar, MessageCircle, Radio, Users2, Rss, Compass, Music, Info, Briefcase, Wallet, MapPin, Sparkles } from 'lucide-react';
 
@@ -13,6 +14,7 @@ export default function Navbar() {
   const { user, signOut } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
+  const pendingInvitations = usePendingInvitations(!!user, pathname ?? undefined);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
   const [shouldFocusSearch, setShouldFocusSearch] = useState(false);
@@ -124,6 +126,7 @@ export default function Navbar() {
               id="mobile-menu-button"
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
               style={{
+                position: 'relative',
                 background: 'none',
                 border: 'none',
                 padding: '8px',
@@ -137,6 +140,12 @@ export default function Navbar() {
               onMouseLeave={(e) => e.currentTarget.style.opacity = '1'}
             >
               <Menu size={24} color="white" />
+              {pendingInvitations > 0 ? (
+                <span
+                  aria-label="New connection invitations"
+                  style={{ position: 'absolute', top: '4px', right: '4px', width: '9px', height: '9px', borderRadius: '9999px', background: '#DC2626' }}
+                />
+              ) : null}
             </button>
 
             {/* CENTER - Small Logo */}
@@ -424,6 +433,7 @@ export default function Navbar() {
                    >
                      <Users2 size={18} color={pathname === '/network' ? '#DC2626' : undefined} />
                      <span>Network</span>
+                     <NetworkBadge count={pendingInvitations} />
                    </Link>
                  </>
                ) : (
@@ -984,6 +994,7 @@ export default function Navbar() {
                 >
                   <Users2 size={20} style={{ color: '#EC4899' }} />
                   Network
+                  <NetworkBadge count={pendingInvitations} />
                 </Link>
               </>
             ) : (

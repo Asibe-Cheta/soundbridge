@@ -116,6 +116,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Like LinkedIn: sending a request also follows the person straight away. Accepting adds the
+    // follow back. An existing follow is left as it is; a failure here doesn't undo the request.
+    const { error: followError } = await supabase
+      .from('follows')
+      .upsert(
+        { follower_id: user.id, following_id: recipient_id },
+        { onConflict: 'follower_id,following_id', ignoreDuplicates: true },
+      );
+    if (followError) console.error('connection request: follow failed', followError.message);
+
     // Get requester profile for notification
     const { data: requesterProfile } = await supabase
       .from('profiles')

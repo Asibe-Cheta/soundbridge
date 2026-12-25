@@ -13,6 +13,7 @@ import { useAudioPlayer } from '../../../src/contexts/AudioPlayerContext';
 import { CustomBranding } from '../../../src/components/branding/CustomBranding';
 import { TipCreator } from '../../../src/components/revenue/TipCreator';
 import { JoinCommunityButton } from '../../../src/components/community/JoinCommunityButton';
+import { ConnectButton } from '@/src/components/connections/ConnectButton';
 import { useAvailability } from '../../../src/hooks/useAvailability';
 import {
   getCreatorEvents,
@@ -735,6 +736,11 @@ export function CreatorProfileClient({ username, initialCreator, fromAtShare }: 
                           </>
                         )}
                       </button>
+                      <ConnectButton
+                        userId={creator.id}
+                        userName={creator.display_name || creator.username}
+                        onFollowed={() => setIsFollowing(true)}
+                      />
                       <JoinCommunityButton
                         creatorId={creator.id}
                         creatorName={creator.display_name || creator.username}
