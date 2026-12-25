@@ -110,7 +110,7 @@ function cancelResponder(row: object | null) {
 
 test('withdraw: the sender can withdraw a pending request (only that row, only while pending)', async () => {
   const { POST } = await import('../../../app/api/connections/requests/[id]/cancel/route');
-  const calls = fakeSupabase(ME, cancelResponder({ id: 'r1', requester_id: ME, status: 'pending' }));
+  const calls = fakeSupabase(ME, cancelResponder({ id: 'r1', requester_id: ME, recipient_id: THEM, status: 'pending' }));
   const r = await POST(req('https://x.test/x', 'POST'), { params: Promise.resolve({ id: 'r1' }) });
   assert.equal(r.status, 200);
   const upd = calls.find((c) => c.method === 'PATCH');
@@ -121,13 +121,30 @@ test('withdraw: the sender can withdraw a pending request (only that row, only w
   assert.equal(upd?.query.get('status'), 'eq.pending');
   // The follow made when sending is kept.
   assert.equal(calls.filter((c) => c.path === 'follows').length, 0);
+  // The recipient's notification for this request is removed, nothing else.
+  const del = calls.find((c) => c.path === 'notifications' && c.method === 'DELETE');
+  assert.equal(del?.as, 'service');
+  assert.equal(del?.query.get('user_id'), `eq.${THEM}`);
+  assert.equal(del?.query.get('type'), 'eq.connection_request');
+  assert.equal(del?.query.get('related_id'), 'eq.r1');
+});
+
+test('withdraw: still succeeds if removing the notification fails', async () => {
+  const { POST } = await import('../../../app/api/connections/requests/[id]/cancel/route');
+  fakeSupabase(ME, (c) => {
+    if (c.path === 'connection_requests' && c.method === 'GET') return [{ id: 'r1', requester_id: ME, recipient_id: THEM, status: 'pending' }];
+    if (c.path === 'notifications') return Response.json({ message: 'boom' }, { status: 500 });
+    return [];
+  });
+  const r = await POST(req('https://x.test/x', 'POST'), { params: Promise.resolve({ id: 'r1' }) });
+  assert.equal(r.status, 200);
 });
 
 test('withdraw: nobody else can, and a finished request cannot be withdrawn', async () => {
   const { POST } = await import('../../../app/api/connections/requests/[id]/cancel/route');
   let calls = fakeSupabase(ME, cancelResponder({ id: 'r1', requester_id: THEM, status: 'pending' }));
   assert.equal((await POST(req('https://x.test/x', 'POST'), { params: Promise.resolve({ id: 'r1' }) })).status, 403);
-  assert.equal(calls.filter((c) => c.method !== 'GET').length, 0);
+  assert.equal(calls.filter((c) => c.method !== 'GET').length, 0); // no update, no notification deleted
 
   calls = fakeSupabase(ME, cancelResponder({ id: 'r1', requester_id: ME, status: 'accepted' }));
   assert.equal((await POST(req('https://x.test/x', 'POST'), { params: Promise.resolve({ id: 'r1' }) })).status, 400);
