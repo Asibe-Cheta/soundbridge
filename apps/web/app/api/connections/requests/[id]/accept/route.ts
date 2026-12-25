@@ -7,6 +7,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseRouteClient } from '@/src/lib/api-auth';
 import { notifyConnectionAccepted } from '@/src/lib/post-notifications';
+import { createServiceClient } from '@/src/lib/supabase';
+import { linkAcceptedConnection } from '@/src/lib/connection-accept';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -45,24 +47,21 @@ export async function POST(
       return NextResponse.json({ success: false, error: 'Request already processed' }, { status: 400, headers: CORS });
     }
 
-    const userId1 = connectionRequest.requester_id < connectionRequest.recipient_id ? connectionRequest.requester_id : connectionRequest.recipient_id;
-    const userId2 = connectionRequest.requester_id < connectionRequest.recipient_id ? connectionRequest.recipient_id : connectionRequest.requester_id;
-
-    const { data: connection, error: connectionError } = await supabase
-      .from('connections')
-      .insert({
-        user_id: userId1,
-        connected_user_id: userId2,
-        status: 'connected',
-        connected_at: new Date().toISOString(),
-      })
-      .select()
-      .single();
-
-    if (connectionError) {
-      console.error('connections insert:', connectionError);
+    // Recipient and pending checks above use the user's own client. The writes need the service
+    // client: connections has no insert rule for users, and the requester's follow is theirs.
+    const linked = await linkAcceptedConnection(
+      createServiceClient(),
+      connectionRequest.requester_id,
+      connectionRequest.recipient_id,
+    );
+    if (linked.ok === false) {
+      if (linked.reason === 'blocked') {
+        return NextResponse.json({ success: false, error: 'Connection not available' }, { status: 403, headers: CORS });
+      }
+      console.error('accept connection: link failed', linked.error);
       return NextResponse.json({ success: false, error: 'Failed to create connection' }, { status: 500, headers: CORS });
     }
+    const connection = linked.connection;
 
     await supabase
       .from('connection_requests')
