@@ -7,6 +7,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseRouteClient } from '@/src/lib/api-auth';
 import { notifyConnectionAccepted } from '@/src/lib/post-notifications';
+import { createServiceClient } from '@/src/lib/supabase';
+import { linkAcceptedConnection } from '@/src/lib/connection-accept';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -69,32 +71,21 @@ export async function POST(
       );
     }
 
-    // Create connection (ensure user_id < connected_user_id)
-    const userId1 = connectionRequest.requester_id < connectionRequest.recipient_id
-      ? connectionRequest.requester_id
-      : connectionRequest.recipient_id;
-    const userId2 = connectionRequest.requester_id < connectionRequest.recipient_id
-      ? connectionRequest.recipient_id
-      : connectionRequest.requester_id;
-
-    const { data: connection, error: connectionError } = await supabase
-      .from('connections')
-      .insert({
-        user_id: userId1,
-        connected_user_id: userId2,
-        status: 'connected',
-        connected_at: new Date().toISOString(),
-      })
-      .select()
-      .single();
-
-    if (connectionError) {
-      console.error('❌ Error creating connection:', connectionError);
-      return NextResponse.json(
-        { success: false, error: 'Failed to create connection', details: connectionError.message },
-        { status: 500, headers: corsHeaders }
-      );
+    // Recipient and pending checks above use the user's own client. The writes need the service
+    // client: connections has no insert rule for users, and the requester's follow is theirs.
+    const linked = await linkAcceptedConnection(
+      createServiceClient(),
+      connectionRequest.requester_id,
+      connectionRequest.recipient_id,
+    );
+    if (linked.ok === false) {
+      if (linked.reason === 'blocked') {
+        return NextResponse.json({ success: false, error: 'Connection not available' }, { status: 403, headers: corsHeaders });
+      }
+      console.error('accept connection: link failed', linked.error);
+      return NextResponse.json({ success: false, error: 'Failed to create connection' }, { status: 500, headers: corsHeaders });
     }
+    const connection = linked.connection;
 
     // Update request status
     const { error: updateError } = await supabase

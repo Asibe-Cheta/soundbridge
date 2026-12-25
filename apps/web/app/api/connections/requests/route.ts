@@ -112,6 +112,8 @@ export async function GET(request: NextRequest) {
             role: requesterProfile?.professional_headline,
             mutual_connections: mutualCount || 0,
           },
+          // Who the request went to (the phone app uses this to show "Pending" on that person's card).
+          recipient_id: req.recipient_id,
           message: req.message,
           created_at: req.created_at,
         };

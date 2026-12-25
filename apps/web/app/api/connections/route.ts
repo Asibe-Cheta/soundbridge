@@ -1,7 +1,7 @@
 /**
  * GET /api/connections
  * 
- * Get user's connections
+ * Get user's connections: people the user follows who also follow them back (mutual follows).
  * 
  * Query Parameters:
  * - page: Page number (default: 1)
@@ -11,6 +11,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseRouteClient } from '@/src/lib/api-auth';
+import { mutualFollows } from '@/src/lib/connection-accept';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -59,15 +60,8 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const dedupMap = new Map<string, { connected_at: string }>();
-    for (const row of follows || []) {
-      const otherId = row.follower_id === user.id ? row.following_id : row.follower_id;
-      if (!otherId || otherId === user.id) continue;
-      const prev = dedupMap.get(otherId);
-      if (!prev || new Date(row.created_at).getTime() > new Date(prev.connected_at).getTime()) {
-        dedupMap.set(otherId, { connected_at: row.created_at });
-      }
-    }
+    // A connection is a mutual follow (accepting a connection request creates both follows).
+    const dedupMap = mutualFollows(user.id, follows || []);
 
     const connectedUserIds = Array.from(dedupMap.keys());
     if (connectedUserIds.length === 0) {
