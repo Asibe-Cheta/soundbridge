@@ -42,6 +42,7 @@ import {
   Wallet,
   X,
   KeyRound,
+  PenLine,
 } from 'lucide-react';
 import { useTheme } from '@/src/contexts/ThemeContext';
 import { useAdminRole } from '@/src/hooks/useAdminRole';
@@ -75,6 +76,7 @@ const NAV_ITEMS = [
   { href: '/admin/event-promotion', label: 'Events Promotion', icon: BarChart3 },
   { href: '/admin/partners', label: 'Partners', icon: Handshake },
   { href: '/admin/agreements', label: 'Agreements', icon: FileSignature },
+  { href: '/admin/partner-signing', label: 'Partner Signing', icon: PenLine },
   { href: '/admin/vote-campaign', label: 'Vote Campaign', icon: Vote },
   { href: '/admin/institutional-access', label: 'Institutional Access', icon: Building2 },
   { href: '/admin/founding-members', label: 'Founding Members', icon: Crown },
