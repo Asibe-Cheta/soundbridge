@@ -14,6 +14,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isValidExpoPushToken } from '@/src/lib/expo-push-client';
+import { onePerDevice } from '@/src/lib/push-device-dedupe';
 
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
 const BATCH_SIZE = 100;
@@ -66,9 +67,6 @@ async function fetchPushTargets(
   audience: CampaignAudience = 'all',
 ): Promise<PushTarget[]> {
   const targets: PushTarget[] = [];
-  // Same device token can be left behind on more than one profile row (e.g. switching
-  // test accounts on one phone) — dedupe on the token so that device isn't sent N copies.
-  const seenTokens = new Set<string>();
   let from = 0;
   for (;;) {
     let query = supabase
@@ -87,12 +85,7 @@ async function fetchPushTargets(
     if (!data?.length) break;
 
     for (const row of data as { id: string; expo_push_token: string | null }[]) {
-      if (
-        row.expo_push_token &&
-        isValidExpoPushToken(row.expo_push_token) &&
-        !seenTokens.has(row.expo_push_token)
-      ) {
-        seenTokens.add(row.expo_push_token);
+      if (row.expo_push_token && isValidExpoPushToken(row.expo_push_token)) {
         targets.push({ id: row.id, expo_push_token: row.expo_push_token });
       }
     }
@@ -100,7 +93,9 @@ async function fetchPushTargets(
     if (data.length < PAGE_SIZE) break;
     from += PAGE_SIZE;
   }
-  return targets;
+  // The same device token can be left on more than one profile (two accounts on one phone).
+  // Send once per phone, to the account that signed in most recently.
+  return onePerDevice(supabase, targets);
 }
 
 /** Blanket notification opt-out only (no quiet-hours/quota gating — see doc: fixed daily send). */
