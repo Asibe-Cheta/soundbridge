@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin, isAdminAccessDenied } from '@/src/lib/admin-auth';
 import { extractClientIp } from '@/src/lib/digital-card-auth';
 import { generateAgreementToken, hashAgreementToken } from '@/src/lib/agreements/agreement-token';
-import { getSiteUrl } from '@/src/lib/site-url';
+import { signingLinkOrigin } from '@/src/lib/partner-signing/signing-link';
 import { PARTNER_AGREEMENTS, findPartnerAgreement } from '@/src/content/agreements';
 import { LINK_LIFETIME_DAYS, MAX_FIELD_LENGTH, SOUNDBRIDGE_SIGNER } from '@/src/lib/partner-signing/rules';
 import { checkSignature, strokesToSvg } from '@/src/lib/partner-signing/signature';
@@ -104,5 +104,5 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Could not create the signing request.' }, { status: 500 });
   }
 
-  return NextResponse.json({ id, signingUrl: `${getSiteUrl()}/sign/${rawToken}` });
+  return NextResponse.json({ id, signingUrl: `${signingLinkOrigin(request)}/sign/${rawToken}` });
 }

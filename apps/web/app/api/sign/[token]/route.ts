@@ -16,6 +16,9 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
+/** How long the partner's download link for their signed copy works. */
+const DOWNLOAD_SECONDS = 60 * 60;
+
 /** One answer for every link that cannot be used, so the reply never says why. */
 const INVALID = () => NextResponse.json({ error: 'invalid' }, { status: 404 });
 const SLOW_DOWN = () => NextResponse.json({ error: 'Too many requests. Please wait a few minutes and try again.' }, { status: 429 });
@@ -130,7 +133,15 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       console.error('[sign/[token]] signed, but the copy was not fully sent:', { requestId: row.id, ...finished });
     }
 
-    return NextResponse.json({ success: true, emailed: finished.emailed });
+    let downloadUrl: string | null = null;
+    if (finished.pdfPath) {
+      const { data } = await service.storage
+        .from(SIGNING_BUCKET)
+        .createSignedUrl(finished.pdfPath, DOWNLOAD_SECONDS, { download: 'SoundBridge-signed-agreement.pdf' });
+      downloadUrl = data?.signedUrl ?? null;
+    }
+
+    return NextResponse.json({ success: true, emailed: finished.emailed, downloadUrl });
   } catch (error) {
     console.error('[sign/[token]] POST', error);
     return NextResponse.json({ error: 'Something went wrong. Please try again.' }, { status: 500 });

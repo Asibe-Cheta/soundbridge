@@ -53,7 +53,7 @@ type SignatureRow = {
   signature_strokes: SignatureStrokes;
 };
 
-export type FinaliseResult = { pdfSaved: boolean; emailed: boolean; error?: string };
+export type FinaliseResult = { pdfSaved: boolean; emailed: boolean; pdfPath?: string; error?: string };
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
@@ -127,6 +127,9 @@ export async function finaliseSignedRequest(
   }
   await service.from('partner_signing_requests').update({ pdf_path: pdfPath }).eq('id', requestId);
 
+  // Email is a bonus: the partner downloads the PDF on the confirmation page,
+  // and the admin page always has it. If email is paused, nothing is lost.
+
   const sendEmail: SendEmail =
     deps.sendEmail ?? (async (to, subject, html, options) => (await import('@/src/lib/sendgrid-service')).SendGridService.sendHtmlEmail(to, subject, html, options));
 
@@ -152,5 +155,5 @@ export async function finaliseSignedRequest(
   } else {
     console.error('[partner-signing] one or more emails failed', { requestId, sent: results.filter(Boolean).length });
   }
-  return { pdfSaved: true, emailed, ...(emailed ? {} : { error: 'email_failed' }) };
+  return { pdfSaved: true, emailed, pdfPath, ...(emailed ? {} : { error: 'email_failed' }) };
 }

@@ -177,7 +177,7 @@ export default function AdminPartnerSigningPage() {
         <div>
           <h1 className={`text-2xl font-bold ${heading}`}>Partner signing</h1>
           <p className={`mt-1 text-sm ${muted}`}>
-            Sign for SoundBridge, then send the partner their private link. Links work for 30 days and only once. When both parties have signed, a PDF is emailed to both.
+            Sign for SoundBridge, then send the partner their private link. Links work for 30 days and only once. When both parties have signed, the partner can download the signed PDF straight away, and you can download it here. It is also emailed to both when email is working.
           </p>
         </div>
         {loadError && <p className="text-sm text-red-400">{loadError}</p>}
@@ -210,7 +210,7 @@ export default function AdminPartnerSigningPage() {
               <input className={inputClass} value={partnerName} onChange={(e) => setPartnerName(e.target.value)} maxLength={200} />
             </label>
             <label className="block">
-              <span className={`mb-1 block text-xs font-medium ${muted}`}>Partner email (the signed copy goes here)</span>
+              <span className={`mb-1 block text-xs font-medium ${muted}`}>Partner email (a signed copy is emailed here when email is working)</span>
               <input type="email" className={inputClass} value={partnerEmail} onChange={(e) => setPartnerEmail(e.target.value)} maxLength={320} />
             </label>
           </div>

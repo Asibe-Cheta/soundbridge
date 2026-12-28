@@ -145,6 +145,7 @@ const sbSignature = { signer_name: 'Justice Asibe', signer_role: 'Founder and CE
 
 function fakeDb(opts: { row?: Record<string, unknown> | null; rpcError?: string; hits?: number }) {
   const calls: Call[] = [];
+  let signed = false;
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
     const method = init?.method ?? 'GET';
@@ -159,13 +160,22 @@ function fakeDb(opts: { row?: Record<string, unknown> | null; rpcError?: string;
     if (path === 'partner_signing_requests') {
       if (method !== 'GET') return Response.json([]);
       const wanted = url.searchParams.get('token_hash');
-      const row = opts.row === undefined ? requestRow() : opts.row;
+      const base = opts.row === undefined ? requestRow() : opts.row;
+      const row = base && signed ? { ...base, status: 'signed' } : base;
       return Response.json(row && (!wanted || wanted === `eq.${row.token_hash}`) ? [row] : []);
     }
-    if (path === 'partner_signing_signatures') return Response.json([sbSignature]);
+    if (path === 'partner_signing_signatures') {
+      const rows: unknown[] = [{ party: 'soundbridge', ...sbSignature, signature_strokes: SIGNATURE }];
+      if (signed) rows.push({ party: 'partner', signer_name: 'Ada Obi', signer_role: 'Director', company_name: 'Muje Technologies Ltd', signed_at: '2026-12-26T11:00:00Z', signature_strokes: SIGNATURE });
+      return Response.json(rows);
+    }
     if (path === 'rpc/sign_partner_signing_request') {
       if (opts.rpcError) return Response.json({ message: opts.rpcError, code: 'P0001' }, { status: 400 });
+      signed = true;
       return Response.json(REQUEST_ID);
+    }
+    if (url.pathname.startsWith('/storage/v1/object/sign/')) {
+      return Response.json({ signedURL: `${url.pathname.replace('/storage/v1', '')}?token=short-lived` });
     }
     if (url.pathname.startsWith('/storage/v1/object/')) return Response.json({ Key: url.pathname });
     return Response.json([]);
@@ -242,6 +252,29 @@ test('POST /sign: a valid signature is saved as an SVG and recorded with the tex
   assert.equal(JSON.stringify(rpc?.body).includes(TOKEN), false); // the raw token never goes to the database
 });
 
+test('POST /sign: with email paused, the partner still gets a 1-hour download link for the signed PDF', async () => {
+  const { POST } = await import('../../../app/api/sign/[token]/route');
+  const calls = fakeDb({});
+  const res = await POST(req('POST', signBody()), params());
+  assert.equal(res.status, 200);
+  const json = await res.json();
+  assert.equal(json.emailed, false); // no email key in tests, like email being paused
+  assert.match(json.downloadUrl, /partner-signing\/.*\/signed-agreement\.pdf\?token=short-lived/);
+  const sign = calls.find((c) => c.path.startsWith('/storage/v1/object/sign/'));
+  assert.equal(sign?.body.expiresIn, 3600);
+  assert.ok(calls.some((c) => c.path === `/storage/v1/object/agreement-files/partner-signing/${REQUEST_ID}/signed-agreement.pdf`));
+});
+
+test('signing link: points at the preview when made on a preview, else at the main site', async () => {
+  const { signingLinkOrigin } = await import('../partner-signing/signing-link');
+  const preview = new NextRequest('https://soundbridge-git-feat-partner-signing-x.vercel.app/api/admin/partner-signing', { method: 'POST' });
+  const live = new NextRequest('https://www.soundbridge.live/api/admin/partner-signing', { method: 'POST' });
+  assert.equal(signingLinkOrigin(preview, 'preview'), 'https://soundbridge-git-feat-partner-signing-x.vercel.app');
+  assert.equal(signingLinkOrigin(live, 'production'), 'https://www.soundbridge.live');
+  assert.equal(signingLinkOrigin(preview, 'production'), 'https://www.soundbridge.live');
+  assert.equal(signingLinkOrigin(live, 'preview'), 'https://www.soundbridge.live'); // only *.vercel.app hosts
+});
+
 test('POST /sign: a link already used, expired or revoked cannot be signed again', async () => {
   const { POST } = await import('../../../app/api/sign/[token]/route');
   for (const row of [requestRow({ status: 'signed' }), requestRow({ expires_at: past }), requestRow({ status: 'revoked' })]) {
@@ -291,7 +324,7 @@ test('signed copy: a PDF with both signatures is stored privately and emailed to
     },
   });
 
-  assert.deepEqual(result, { pdfSaved: true, emailed: true });
+  assert.deepEqual(result, { pdfSaved: true, emailed: true, pdfPath: `partner-signing/${REQUEST_ID}/signed-agreement.pdf` });
   assert.deepEqual(sent.map((s) => s.to).sort(), ['contact@soundbridge.live', 'partner@example.com']);
   assert.equal(sent[0].pdf.subarray(0, 5).toString(), '%PDF-');
   assert.ok(!sent[0].html.includes('\u2014') && !sent[0].subject.includes('\u2014'));

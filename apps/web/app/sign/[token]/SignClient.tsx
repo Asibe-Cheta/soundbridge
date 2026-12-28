@@ -20,7 +20,7 @@ type State =
   | { kind: 'invalid' }
   | { kind: 'slow_down' }
   | { kind: 'ready'; agreement: Agreement }
-  | { kind: 'done'; agreement: Agreement; signedAt: string; emailed: boolean };
+  | { kind: 'done'; agreement: Agreement; signedAt: string; emailed: boolean; downloadUrl: string | null };
 
 const card = 'rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-5 sm:p-8';
 const input =
@@ -76,7 +76,7 @@ export function SignClient({ token }: { token: string }) {
       const data = await res.json().catch(() => ({}));
       if (res.status === 404) return setState({ kind: 'invalid' });
       if (!res.ok) return setError(data.error || 'Could not sign. Please try again.');
-      setState({ kind: 'done', agreement: state.agreement, signedAt: new Date().toISOString(), emailed: data.emailed === true });
+      setState({ kind: 'done', agreement: state.agreement, signedAt: new Date().toISOString(), emailed: data.emailed === true, downloadUrl: typeof data.downloadUrl === 'string' ? data.downloadUrl : null });
     } catch {
       setError('Could not sign. Check your connection and try again.');
     } finally {
@@ -110,12 +110,27 @@ export function SignClient({ token }: { token: string }) {
         <p className="mt-3 text-sm text-[hsl(var(--muted-foreground))]">
           Thank you, {fullName.trim()}. {state.agreement.title} was signed on {formatDate(state.signedAt)}.
         </p>
-        <p className="mt-2 text-sm text-[hsl(var(--muted-foreground))]">
-          {state.emailed
-            ? 'A signed copy has been emailed to you and to SoundBridge.'
-            : 'A signed copy will be emailed to you shortly.'}{' '}
-          This link can no longer be used.
-        </p>
+        {state.downloadUrl ? (
+          <>
+            <p className="mt-2 text-sm text-[hsl(var(--muted-foreground))]">
+              Download your signed copy below and keep it for your records. The download works for 1 hour.
+            </p>
+            <a
+              href={state.downloadUrl}
+              className="mt-4 inline-block rounded-lg bg-[hsl(var(--primary))] px-5 py-3 text-base font-semibold text-[hsl(var(--primary-foreground))]"
+            >
+              Download signed copy
+            </a>
+          </>
+        ) : (
+          <p className="mt-2 text-sm text-[hsl(var(--muted-foreground))]">
+            Your signature is recorded. SoundBridge will send you a signed copy.
+          </p>
+        )}
+        {state.emailed && (
+          <p className="mt-3 text-sm text-[hsl(var(--muted-foreground))]">A copy has also been emailed to you.</p>
+        )}
+        <p className="mt-3 text-sm text-[hsl(var(--muted-foreground))]">This link can no longer be used.</p>
       </div>
     );
   }
@@ -165,7 +180,7 @@ export function SignClient({ token }: { token: string }) {
 
         <p className="text-xs text-[hsl(var(--muted-foreground))]">
           When you sign, we record your name, role, company, signature, the date and time, your IP address and your browser
-          details, as evidence of signing. Both parties receive a signed copy by email.
+          details, as evidence of signing. You can download a signed copy straight after signing.
         </p>
 
         {error && <p className="rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-500">{error}</p>}
