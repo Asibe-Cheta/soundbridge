@@ -8,6 +8,7 @@ import { checkSignature, strokesToSvg } from '@/src/lib/partner-signing/signatur
 import {
   findRequestByToken,
   finaliseSignedRequest,
+  notifyPartnerSigned,
   SIGNING_BUCKET,
   signingFolder,
 } from '@/src/lib/partner-signing/server';
@@ -132,6 +133,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (!finished.pdfSaved || !finished.emailed) {
       console.error('[sign/[token]] signed, but the copy was not fully sent:', { requestId: row.id, ...finished });
     }
+
+    await notifyPartnerSigned(service, row.id);
 
     let downloadUrl: string | null = null;
     if (finished.pdfPath) {

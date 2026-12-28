@@ -137,6 +137,7 @@ function requestRow(over: Partial<Record<string, unknown>> = {}) {
     pdf_path: null,
     emailed_at: null,
     signed_at: null,
+    created_by: 'bd8a455d-a54d-45c5-968d-e4cf5e8d928e',
     ...over,
   };
 }
@@ -167,7 +168,8 @@ function fakeDb(opts: { row?: Record<string, unknown> | null; rpcError?: string;
     if (path === 'partner_signing_signatures') {
       const rows: unknown[] = [{ party: 'soundbridge', ...sbSignature, signature_strokes: SIGNATURE }];
       if (signed) rows.push({ party: 'partner', signer_name: 'Ada Obi', signer_role: 'Director', company_name: 'Muje Technologies Ltd', signed_at: '2026-12-26T11:00:00Z', signature_strokes: SIGNATURE });
-      return Response.json(rows);
+      const party = url.searchParams.get('party');
+      return Response.json(party ? rows.filter((r) => `eq.${(r as { party: string }).party}` === party) : rows);
     }
     if (path === 'rpc/sign_partner_signing_request') {
       if (opts.rpcError) return Response.json({ message: opts.rpcError, code: 'P0001' }, { status: 400 });
@@ -263,6 +265,33 @@ test('POST /sign: with email paused, the partner still gets a 1-hour download li
   const sign = calls.find((c) => c.path.startsWith('/storage/v1/object/sign/'));
   assert.equal(sign?.body.expiresIn, 3600);
   assert.ok(calls.some((c) => c.path === `/storage/v1/object/agreement-files/partner-signing/${REQUEST_ID}/signed-agreement.pdf`));
+});
+
+test('POST /sign: the admin who sent the link gets one bell notification that opens the signed request', async () => {
+  const { POST } = await import('../../../app/api/sign/[token]/route');
+  const calls = fakeDb({});
+  assert.equal((await POST(req('POST', signBody()), params())).status, 200);
+  const notes = calls.filter((c) => c.path === 'notifications' && c.method === 'POST');
+  assert.equal(notes.length, 1);
+  const n = notes[0].body;
+  assert.equal(n.user_id, 'bd8a455d-a54d-45c5-968d-e4cf5e8d928e');
+  assert.equal(n.type, 'system');
+  assert.equal(n.title, 'Muje Technologies Ltd signed the agreement');
+  assert.match(n.body, /Ada Obi \(Director\) signed/);
+  assert.equal(n.dedupe_key, `partner-signing:${REQUEST_ID}:signed`);
+  assert.equal(n.action_url, `/admin/partner-signing?request=${REQUEST_ID}`);
+  assert.match(notes[0].query.get('on_conflict') ?? '', /user_id,dedupe_key/);
+  assert.ok(!n.title.includes('\u2014') && !n.body.includes('\u2014'));
+});
+
+test('bell: the partner-signed notification opens the request; other notifications are unchanged', async () => {
+  const { getNotificationUrl } = await import('../../components/ui/NotificationBell');
+  const base = { id: 'n', user_id: 'u', title: 't', body: 'b', read: false, created_at: '' } as Record<string, unknown>;
+  const open = (n: Record<string, unknown>) => getNotificationUrl({ ...base, ...n } as never);
+  assert.equal(open({ type: 'system', data: { kind: 'partner_signed', request_id: REQUEST_ID } }), `/admin/partner-signing?request=${REQUEST_ID}`);
+  assert.equal(open({ type: 'system', data: { kind: 'partner_signed', request_id: '../../evil' } }), null);
+  assert.equal(open({ type: 'system', data: { url: '/somewhere' } }), null); // other system notifications: as before
+  assert.equal(open({ type: 'gig_accepted', data: { gig_id: 'g1' } }), '/gigs/g1/responses');
 });
 
 test('signing link: points at the preview when made on a preview, else at the main site', async () => {

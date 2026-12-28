@@ -157,3 +157,52 @@ export async function finaliseSignedRequest(
   }
   return { pdfSaved: true, emailed, pdfPath, ...(emailed ? {} : { error: 'email_failed' }) };
 }
+
+/** Where the bell notification opens: the admin page, with this request opened. */
+export const signedNotificationUrl = (requestId: string) => `/admin/partner-signing?request=${requestId}`;
+
+/**
+ * A bell notification for the admin who created the request, once the
+ * partner has signed. No email needed. Sent once per request (dedupe key).
+ * A failure is logged and never affects the signature.
+ */
+export async function notifyPartnerSigned(service: SupabaseClient, requestId: string): Promise<boolean> {
+  const { data: req } = await service
+    .from('partner_signing_requests')
+    .select('id, agreement_title, partner_name, created_by')
+    .eq('id', requestId)
+    .maybeSingle();
+  if (!req?.created_by) return false;
+
+  const { data: partner } = await service
+    .from('partner_signing_signatures')
+    .select('signer_name, signer_role, company_name')
+    .eq('request_id', requestId)
+    .eq('party', 'partner')
+    .maybeSingle();
+  if (!partner) return false;
+
+  const url = signedNotificationUrl(requestId);
+  const data = { type: 'system', kind: 'partner_signed', request_id: requestId, url };
+  const { error } = await service.from('notifications').upsert(
+    {
+      user_id: req.created_by,
+      type: 'system',
+      title: `${partner.company_name} signed the agreement`.slice(0, 255),
+      body: `${partner.signer_name} (${partner.signer_role}) signed "${req.agreement_title}". Open Partner Signing to download the signed copy.`,
+      related_id: requestId,
+      related_type: 'agreement',
+      action_url: url,
+      data,
+      metadata: data,
+      read: false,
+      dedupe_key: `partner-signing:${requestId}:signed`,
+    },
+    { onConflict: 'user_id,dedupe_key', ignoreDuplicates: true },
+  );
+  if (error) {
+    console.error('[partner-signing] bell notification failed (signature is recorded):', error.message);
+    return false;
+  }
+  return true;
+}

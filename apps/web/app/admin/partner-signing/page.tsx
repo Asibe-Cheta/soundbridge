@@ -147,6 +147,12 @@ export default function AdminPartnerSigningPage() {
     else setActionMessage(json.error || 'Could not load');
   }, []);
 
+  // Opened from the bell notification: show that request straight away.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('request');
+    if (id && /^[0-9a-f-]{36}$/i.test(id)) openDetail(id);
+  }, [openDetail]);
+
   const act = async (action: 'revoke' | 'resend') => {
     if (!detail) return;
     if (action === 'revoke' && !window.confirm('Withdraw this signing link? It will stop working straight away.')) return;
