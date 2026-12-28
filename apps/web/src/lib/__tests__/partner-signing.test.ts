@@ -312,3 +312,16 @@ test('signed copy: nothing is made or sent before both parties have signed', asy
   assert.equal(result.pdfSaved, false);
   assert.equal(emails, 0);
 });
+
+test('Muje v1: final text, not a draft, intro plus 10 numbered sections', () => {
+  const muje = PARTNER_AGREEMENTS.find((a) => a.version === 'muje-v1');
+  assert.ok(muje);
+  assert.equal(muje.draft, false);
+  const blocks = parseAgreementBlocks(muje.text);
+  const headings = blocks.filter((b) => b.kind === 'heading').map((b) => b.text);
+  assert.equal(headings.length, 10);
+  assert.equal(headings[0], '1. Coupon codes');
+  assert.equal(headings[9], '10. Disagreements');
+  assert.equal(blocks[0].kind, 'paragraph');
+  assert.equal(blocks.length, 21); // intro + 10 headings + 10 bodies
+});

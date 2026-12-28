@@ -123,17 +123,7 @@ export function SignaturePad({ strokes, onChange, disabled = false, label = 'Sig
 
   return (
     <div>
-      <div className="mb-1.5 flex items-center justify-between">
-        <span className="text-sm font-medium">{label}</span>
-        <button
-          type="button"
-          onClick={clear}
-          disabled={disabled || strokes.length === 0}
-          className="rounded-md px-2 py-1 text-sm text-[hsl(var(--muted-foreground))] underline-offset-2 hover:underline disabled:opacity-40"
-        >
-          Clear
-        </button>
-      </div>
+      <span className="mb-1.5 block text-sm font-medium">{label}</span>
       <div
         className="relative w-full overflow-hidden rounded-lg border-2 border-dashed border-[hsl(var(--border))] bg-white"
         style={{ aspectRatio: String(SIGNATURE_ASPECT) }}
@@ -157,6 +147,15 @@ export function SignaturePad({ strokes, onChange, disabled = false, label = 'Sig
         )}
         <span className="pointer-events-none absolute inset-x-4 bottom-8 border-b border-gray-200" />
       </div>
+      {/* Below the box on the left: the site's floating cookie button sits bottom right on phones. */}
+      <button
+        type="button"
+        onClick={clear}
+        disabled={disabled || strokes.length === 0}
+        className="mt-2 rounded-lg border border-[hsl(var(--border))] px-4 py-2 text-sm font-medium disabled:opacity-40"
+      >
+        Clear signature
+      </button>
     </div>
   );
 }
