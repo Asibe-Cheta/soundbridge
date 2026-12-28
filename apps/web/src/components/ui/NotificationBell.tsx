@@ -8,9 +8,13 @@ import { useNotifications } from '../../hooks/useNotifications';
 import type { Notification } from '../../lib/types/social';
 
 /** Urgent gig / project notification types — deep link to the right page (w.md §9) */
-function getNotificationUrl(notification: Notification): string | null {
+export function getNotificationUrl(notification: Notification): string | null {
   const type = notification.type;
   const meta = notification.metadata ?? notification.data ?? {};
+  // Partner signed an agreement: open that request on the admin Partner Signing page.
+  if (meta.kind === 'partner_signed' && typeof meta.request_id === 'string' && /^[0-9a-f-]{36}$/i.test(meta.request_id)) {
+    return `/admin/partner-signing?request=${meta.request_id}`;
+  }
   const gigId = meta.gig_id;
   const projectId = meta.project_id ?? notification.related_id;
   const disputeId = meta.dispute_id;
