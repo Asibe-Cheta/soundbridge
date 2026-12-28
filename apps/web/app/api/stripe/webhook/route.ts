@@ -31,6 +31,7 @@ import { markEarlyAdopterConverted } from '@/src/lib/early-adopter-conversion';
 import { recordReferralConversion } from '@/src/lib/partner-referrals';
 import { hasManualPermanentSubscriptionGrant } from '@/src/lib/revenuecat-entitlements';
 import { activateOnboardingSubscriptionAfterPayment } from '@/src/lib/onboarding-subscription-payment';
+import { recordStripeSubscriptionRevenue } from '@/src/lib/subscription-revenue';
 
 export async function POST(request: NextRequest) {
   const body = await request.text();
@@ -130,6 +131,9 @@ export async function POST(request: NextRequest) {
         if (invoice.subscription) {
           await handlePaymentSucceeded(invoice, supabase);
         }
+        // Income Statement only: records the payment in subscription_revenue.
+        // Never throws and changes no subscription status.
+        await recordStripeSubscriptionRevenue(supabase, invoice);
         break;
 
       case 'invoice.payment_failed':

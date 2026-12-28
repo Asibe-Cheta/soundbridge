@@ -7,6 +7,7 @@ import { fetchWithSupabaseAuth } from '@/src/lib/fetch-with-supabase-auth';
 import { CHARGE_TYPE_LABELS, type PlatformRevenueReport } from '@/src/lib/platform-revenue-admin';
 import { Download, RefreshCw, TrendingUp, DollarSign, PieChart, ArrowRight } from 'lucide-react';
 import { ProfilePreviewModal, type ProfilePreviewData } from '@/src/components/admin/ProfilePreviewModal';
+import { FinancialStatements } from '@/src/components/admin/financial/FinancialStatements';
 
 type PeriodKey = '7d' | '30d' | 'month' | 'year' | 'custom';
 
@@ -330,6 +331,8 @@ export default function AdminPlatformRevenuePage() {
                   </table>
                 </div>
               </div>
+
+              <FinancialStatements queryString={queryString} dark={dark} />
 
               {showTipsSection && (
               <div className={`mt-8 rounded-lg border overflow-hidden ${card}`}>
