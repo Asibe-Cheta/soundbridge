@@ -38,6 +38,7 @@ import {
   isRevenueCatWebhookAuthorized,
 } from '@/src/lib/revenuecat-webhook-auth';
 import { msToIso, planRevenueCatWebhookAction, productIdToPeriod } from '@/src/lib/revenuecat-webhook-plan';
+import { recordRevenueCatSubscriptionRevenue } from '@/src/lib/subscription-revenue';
 
 const MANAGE_URL = 'https://soundbridge.live/settings/billing';
 const DUPLICATE_EMAIL_WINDOW_MS = 60 * 1000; // 60 seconds
@@ -82,6 +83,10 @@ export async function POST(request: NextRequest) {
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.SUPABASE_SERVICE_ROLE_KEY!
     );
+
+    // Income Statement only: records paid INITIAL_PURCHASE and RENEWAL events in
+    // subscription_revenue. Never throws and changes no subscription status.
+    await recordRevenueCatSubscriptionRevenue(supabase, event, action.kind === 'activate' ? action.tier : null);
 
     const { data: profile, error: fetchError } = await supabase
       .from('profiles')
