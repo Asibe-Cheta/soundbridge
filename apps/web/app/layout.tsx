@@ -13,7 +13,6 @@ import { OnboardingProvider } from "@/src/contexts/OnboardingContext";
 import { OnboardingManager } from "@/src/components/onboarding/OnboardingManager";
 import { CommunityWelcomeGate } from "@/src/components/community/CommunityWelcomeGate";
 import Navbar from "@/src/components/layout/Navbar";
-import { ChristmasLayer } from "@/src/components/christmas/ChristmasLayer";
 import { StructuredData, organizationStructuredData, websiteStructuredData } from "@/src/components/seo/StructuredData";
 import { getSiteUrl } from '@/src/lib/site-url';
 import ErrorBoundary from "@/src/components/ErrorBoundary";
@@ -183,7 +182,6 @@ export default function RootLayout({
                     <FeatureNudgeGate />
                     <CommunityWelcomeGate />
                     <CookieConsentToast />
-                    <ChristmasLayer />
                     <CookieConsentScripts />
                   </AudioPlayerProvider>
                 </OnboardingProvider>
