@@ -4,7 +4,12 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import ProtectedRoute from '@/src/components/auth/ProtectedRoute';
 import { useTheme } from '@/src/contexts/ThemeContext';
 import { fetchWithSupabaseAuth } from '@/src/lib/fetch-with-supabase-auth';
-import { CHARGE_TYPE_LABELS, type PlatformRevenueReport } from '@/src/lib/platform-revenue-admin';
+import {
+  CHARGE_TYPE_LABELS,
+  type CurrencyTotals,
+  type PlatformRevenueReport,
+} from '@/src/lib/platform-revenue-admin';
+import { orderCurrencies } from '@/src/lib/financial-statements';
 import { Download, RefreshCw, TrendingUp, DollarSign, PieChart, ArrowRight } from 'lucide-react';
 import { ProfilePreviewModal, type ProfilePreviewData } from '@/src/components/admin/ProfilePreviewModal';
 import { FinancialStatements } from '@/src/components/admin/financial/FinancialStatements';
@@ -20,8 +25,19 @@ const PERIOD_OPTIONS: { value: PeriodKey; label: string }[] = [
 ];
 
 function money(n: number, currency = 'USD') {
-  const sym = currency === 'GBP' ? '£' : currency === 'EUR' ? '€' : '$';
-  return `${sym}${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const c = (currency || 'USD').toUpperCase();
+  const symbols: Record<string, string> = { GBP: '£', USD: '$', EUR: '€', NGN: '₦' };
+  const body = n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return symbols[c] ? `${symbols[c]}${body}` : `${body} ${c}`;
+}
+
+type TotalField = 'gross_total' | 'platform_fee_total' | 'creator_payout_total';
+
+/** One amount per currency, never added across currencies, e.g. "£12.00 and $30.00". */
+function moneyByCurrency(byCurrency: Record<string, CurrencyTotals>, field: TotalField) {
+  const codes = orderCurrencies(Object.keys(byCurrency));
+  if (codes.length === 0) return money(0, 'GBP');
+  return codes.map((c) => money(byCurrency[c][field], c)).join(' and ');
 }
 
 function formatDate(iso: string) {
@@ -252,7 +268,7 @@ export default function AdminPlatformRevenuePage() {
                     <DollarSign className="h-5 w-5" />
                     <span className="text-sm font-medium">Gross volume (all payments)</span>
                   </div>
-                  <p className={`text-2xl font-bold ${text}`}>{money(report.totals.gross_total)}</p>
+                  <p className={`text-2xl font-bold ${text}`}>{moneyByCurrency(report.totals.by_currency, 'gross_total')}</p>
                   <p className={`text-xs mt-1 ${muted}`}>
                     {report.totals.transaction_count} transactions — tips, gigs, tickets, audio (before your 15% is
                     taken out of this in accounting)
@@ -263,7 +279,7 @@ export default function AdminPlatformRevenuePage() {
                     <TrendingUp className="h-5 w-5" />
                     <span className="text-sm font-medium">Platform revenue (15% fees)</span>
                   </div>
-                  <p className={`text-2xl font-bold ${text}`}>{money(report.totals.platform_fee_total)}</p>
+                  <p className={`text-2xl font-bold ${text}`}>{moneyByCurrency(report.totals.by_currency, 'platform_fee_total')}</p>
                   <p className={`text-xs mt-1 ${muted}`}>Realised SoundBridge share in this period</p>
                 </div>
                 <div className={`p-5 rounded-lg border ${card}`}>
@@ -271,7 +287,7 @@ export default function AdminPlatformRevenuePage() {
                     <PieChart className="h-5 w-5" />
                     <span className="text-sm font-medium">Creator share (85%)</span>
                   </div>
-                  <p className={`text-2xl font-bold ${text}`}>{money(report.totals.creator_payout_total)}</p>
+                  <p className={`text-2xl font-bold ${text}`}>{moneyByCurrency(report.totals.by_currency, 'creator_payout_total')}</p>
                   <p className={`text-xs mt-1 ${muted}`}>Credited to creator wallets (booked)</p>
                 </div>
               </div>
@@ -306,9 +322,9 @@ export default function AdminPlatformRevenuePage() {
                           <tr key={row.charge_type} className={dark ? 'border-t border-gray-700' : 'border-t border-gray-100'}>
                             <td className={`px-4 py-3 font-medium ${text}`}>{row.label}</td>
                             <td className={`px-4 py-3 text-right ${text}`}>{row.transaction_count}</td>
-                            <td className={`px-4 py-3 text-right ${text}`}>{money(row.gross_total)}</td>
-                            <td className="px-4 py-3 text-right text-green-400">{money(row.platform_fee_total)}</td>
-                            <td className={`px-4 py-3 text-right ${muted}`}>{money(row.creator_payout_total)}</td>
+                            <td className={`px-4 py-3 text-right ${text}`}>{moneyByCurrency(row.by_currency, 'gross_total')}</td>
+                            <td className="px-4 py-3 text-right text-green-400">{moneyByCurrency(row.by_currency, 'platform_fee_total')}</td>
+                            <td className={`px-4 py-3 text-right ${muted}`}>{moneyByCurrency(row.by_currency, 'creator_payout_total')}</td>
                           </tr>
                         ))
                       )}
@@ -318,12 +334,12 @@ export default function AdminPlatformRevenuePage() {
                         <tr>
                           <td className={`px-4 py-3 font-bold ${text}`}>Total</td>
                           <td className={`px-4 py-3 text-right font-bold ${text}`}>{report.totals.transaction_count}</td>
-                          <td className={`px-4 py-3 text-right font-bold ${text}`}>{money(report.totals.gross_total)}</td>
+                          <td className={`px-4 py-3 text-right font-bold ${text}`}>{moneyByCurrency(report.totals.by_currency, 'gross_total')}</td>
                           <td className="px-4 py-3 text-right font-bold text-green-400">
-                            {money(report.totals.platform_fee_total)}
+                            {moneyByCurrency(report.totals.by_currency, 'platform_fee_total')}
                           </td>
                           <td className={`px-4 py-3 text-right font-bold ${muted}`}>
-                            {money(report.totals.creator_payout_total)}
+                            {moneyByCurrency(report.totals.by_currency, 'creator_payout_total')}
                           </td>
                         </tr>
                       </tfoot>
