@@ -12,6 +12,7 @@ import {
   isRevenueCatWebhookAuthorized,
 } from '@/src/lib/revenuecat-webhook-auth';
 import { markEarlyAdopterConverted } from '@/src/lib/early-adopter-conversion';
+import { stripeInvoiceSubscriptionId } from '@/src/lib/subscription-revenue';
 import { recordReferralConversion } from '@/src/lib/partner-referrals';
 
 const corsHeaders = {
@@ -240,8 +241,7 @@ async function handleStripeWebhook(supabase: any, payload: any) {
 
     // invoice.payment_succeeded / invoice.payment_failed: object is Invoice
     if (eventType === 'invoice.payment_succeeded') {
-      const invoice = obj as { customer?: string; subscription?: string };
-      const subscriptionId = invoice.subscription as string;
+      const subscriptionId = stripeInvoiceSubscriptionId(obj as Stripe.Invoice);
       if (!subscriptionId || !getStripe()) {
         return NextResponse.json({ received: true }, { status: 200, headers: corsHeaders });
       }

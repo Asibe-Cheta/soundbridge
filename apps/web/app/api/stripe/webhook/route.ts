@@ -31,7 +31,7 @@ import { markEarlyAdopterConverted } from '@/src/lib/early-adopter-conversion';
 import { recordReferralConversion } from '@/src/lib/partner-referrals';
 import { hasManualPermanentSubscriptionGrant } from '@/src/lib/revenuecat-entitlements';
 import { activateOnboardingSubscriptionAfterPayment } from '@/src/lib/onboarding-subscription-payment';
-import { recordStripeSubscriptionRevenue } from '@/src/lib/subscription-revenue';
+import { recordStripeSubscriptionRevenue, stripeInvoiceSubscriptionId } from '@/src/lib/subscription-revenue';
 
 export async function POST(request: NextRequest) {
   const body = await request.text();
@@ -128,7 +128,9 @@ export async function POST(request: NextRequest) {
 
       case 'invoice.payment_succeeded':
         const invoice = event.data.object as any;
-        if (invoice.subscription) {
+        // stripeInvoiceSubscriptionId reads both invoice shapes: the old
+        // invoice.subscription and, from API 2025-03-31.basil, parent.subscription_details.
+        if (stripeInvoiceSubscriptionId(invoice)) {
           await handlePaymentSucceeded(invoice, supabase);
         }
         // Income Statement only: records the payment in subscription_revenue.
@@ -138,7 +140,7 @@ export async function POST(request: NextRequest) {
 
       case 'invoice.payment_failed':
         const failedInvoice = event.data.object as any;
-        if (failedInvoice.subscription) {
+        if (stripeInvoiceSubscriptionId(failedInvoice)) {
           await handlePaymentFailed(failedInvoice, supabase);
         }
         break;
@@ -637,7 +639,7 @@ async function handlePaymentSucceeded(
   supabase: ReturnType<typeof createClient>
 ) {
   try {
-    const subscriptionId = invoice.subscription as string;
+    const subscriptionId = stripeInvoiceSubscriptionId(invoice);
     if (!subscriptionId) return;
 
     const { data: existingSub } = await supabase
@@ -775,7 +777,7 @@ async function handlePaymentFailed(
   supabase: ReturnType<typeof createClient>
 ) {
   try {
-    const subscriptionId = invoice.subscription as string;
+    const subscriptionId = stripeInvoiceSubscriptionId(invoice);
     if (!subscriptionId) return;
 
     const { data: existingSub } = await supabase
