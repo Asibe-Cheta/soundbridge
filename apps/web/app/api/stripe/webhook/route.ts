@@ -32,6 +32,7 @@ import { recordReferralConversion } from '@/src/lib/partner-referrals';
 import { hasManualPermanentSubscriptionGrant } from '@/src/lib/revenuecat-entitlements';
 import { activateOnboardingSubscriptionAfterPayment } from '@/src/lib/onboarding-subscription-payment';
 import { recordStripeSubscriptionRevenue, stripeInvoiceSubscriptionId } from '@/src/lib/subscription-revenue';
+import { receiptBillingCycle, receiptDiscount, receiptTransactionReference } from '@/src/lib/subscription-receipt';
 
 export async function POST(request: NextRequest) {
   const body = await request.text();
@@ -719,7 +720,7 @@ async function handlePaymentSucceeded(
 
     if (!stripe) return;
     const fullInvoice = await stripe.invoices.retrieve(invoice.id, {
-      expand: ['customer', 'default_payment_method'],
+      expand: ['customer', 'default_payment_method', 'discounts', 'payments'],
     });
     const customer = fullInvoice.customer as Stripe.Customer | null;
     const pm = fullInvoice.default_payment_method;
@@ -736,15 +737,10 @@ async function handlePaymentSucceeded(
     const line = fullInvoice.lines?.data?.[0];
     const periodStart = line?.period?.start != null ? new Date((line.period.start as number) * 1000).toLocaleDateString('en-GB', { year: 'numeric', month: 'long', day: 'numeric' }) : '';
     const periodEnd = line?.period?.end != null ? new Date((line.period.end as number) * 1000).toLocaleDateString('en-GB', { year: 'numeric', month: 'long', day: 'numeric' }) : '';
-    const interval = (line?.price as Stripe.Price)?.recurring?.interval;
-    const billingCycle = interval === 'year' ? 'Annual' : 'Monthly';
+    const billingCycle = receiptBillingCycle(line);
     const unitPrice = line?.amount != null ? (line.amount / 100).toFixed(2) : '0.00';
     const subtotal = (fullInvoice.subtotal ?? 0) / 100;
-    const totalDiscountAmounts = (fullInvoice as Stripe.Invoice).total_discount_amounts;
-    const discountAmount = totalDiscountAmounts?.[0]?.amount;
-    const discount = fullInvoice.discount && discountAmount != null
-      ? `${(fullInvoice.discount as { coupon?: { name?: string } }).coupon?.name ?? 'Discount'} — £${(discountAmount / 100).toFixed(2)}`
-      : null;
+    const discount = receiptDiscount(fullInvoice);
     const paidAt = fullInvoice.status_transitions?.paid_at != null ? new Date((fullInvoice.status_transitions.paid_at as number) * 1000).toLocaleDateString('en-GB', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : new Date().toLocaleDateString('en-GB');
 
     await sendInvoiceReceipt(userInfo.email, {
@@ -764,7 +760,7 @@ async function handlePaymentSucceeded(
       discountFormatted: discount,
       totalChargedFormatted: `£${((fullInvoice.amount_paid ?? 0) / 100).toFixed(2)}`,
       paymentMethodLast4: cardLast4,
-      transactionReference: typeof fullInvoice.payment_intent === 'string' ? fullInvoice.payment_intent : (fullInvoice.payment_intent as Stripe.PaymentIntent)?.id ?? fullInvoice.id,
+      transactionReference: receiptTransactionReference(fullInvoice),
     });
     console.log('[webhook] UK invoice email sent:', invoiceNumber, subscriptionId);
   } catch (error) {
