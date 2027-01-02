@@ -25,6 +25,12 @@ import {
   PODCAST_SHORT_CONFIRMATION_MESSAGE,
   validateContentCategoryDuration,
 } from '../../src/lib/content-category-duration';
+import {
+  isStorageNetworkFailure,
+  storageFailureDebugHint,
+  storageNetworkFailureMessage,
+  storageRefusedMessage,
+} from '../../src/lib/storage-upload-errors';
 import { toast as hotToast } from 'react-hot-toast';
 import { Upload, Music, Mic, Disc, FileAudio, Globe, Users, Lock, Calendar, Save, Play, Pause, X, CheckCircle, AlertCircle, AlertTriangle, Loader2, User, Headphones, ArrowLeft, Menu, Home, Bell, Settings, LogOut, Search, BookOpen } from 'lucide-react';
 
@@ -560,20 +566,6 @@ export default function UnifiedUploadPage() {
   // ACRCloud fingerprinting — aligned with mobile: always storage-first, then JSON { audioFileUrl, artistName }.
   // Mobile uploads to Supabase Storage and POSTs the public URL; web uploads via POST /api/upload/audio-file (R2)
   // so the fingerprint route never receives a huge multipart body (avoids Vercel limits for all file sizes).
-  const isLikelyR2CorsFailure = (error: unknown): boolean => {
-    if (!(error instanceof Error)) return false;
-    const msg = error.message.toLowerCase();
-    return (
-      msg.includes('load failed') ||
-      msg.includes('failed to fetch') ||
-      msg.includes('networkerror') ||
-      msg.includes('network request failed')
-    );
-  };
-
-  const r2CorsHelpMessage =
-    'Cloudflare R2 CORS blocked staging upload (preflight). Web team needs to allow https://www.soundbridge.live with methods GET, PUT, HEAD and AllowedHeaders ["*"] on bucket soundbridge-audio.';
-
   const stageAudioForFingerprint = async (file: File): Promise<string> => {
     const contentType = file.type || 'application/octet-stream';
     const presignResponse = await fetchWithSupabaseAuth('/api/upload/audio-file/presign', {
@@ -601,15 +593,17 @@ export default function UnifiedUploadPage() {
         },
       });
     } catch (error) {
-      if (isLikelyR2CorsFailure(error)) {
-        throw new Error(r2CorsHelpMessage);
+      if (isStorageNetworkFailure(error)) {
+        console.warn(storageFailureDebugHint('network', window.location.origin));
+        throw new Error(storageNetworkFailureMessage('staging'));
       }
       throw error;
     }
     if (!putRes.ok) {
       const errText = await putRes.text().catch(() => '');
       if (putRes.status === 403) {
-        throw new Error(r2CorsHelpMessage);
+        console.warn(storageFailureDebugHint('refused', undefined));
+        throw new Error(storageRefusedMessage('staging'));
       }
       throw new Error(`Direct storage upload failed (${putRes.status}) ${errText}`.trim());
     }

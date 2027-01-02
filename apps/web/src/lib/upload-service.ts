@@ -12,22 +12,12 @@ import { copyrightService } from './copyright-service';
 import type { AudioQualitySettings } from './types/audio-quality';
 import { audioProcessingService } from './audio-processing-service';
 import { validateContentCategoryDuration } from './content-category-duration';
-
-function isLikelyR2CorsFailure(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  const msg = error.message.toLowerCase();
-  return (
-    msg.includes('load failed') ||
-    msg.includes('failed to fetch') ||
-    msg.includes('networkerror') ||
-    msg.includes('network request failed')
-  );
-}
-
-function r2CorsHelpMessage(context: 'upload' | 'staging'): string {
-  const label = context === 'staging' ? 'staging upload' : 'audio upload';
-  return `${label} blocked by Cloudflare R2 CORS (preflight). Ask web team to allow origin https://www.soundbridge.live with methods GET, PUT, HEAD and AllowedHeaders ['*'] on bucket soundbridge-audio.`;
-}
+import {
+  isStorageNetworkFailure,
+  storageFailureDebugHint,
+  storageNetworkFailureMessage,
+  storageRefusedMessage,
+} from './storage-upload-errors';
 
 // Audio upload service for SoundBridge
 export class AudioUploadService {
@@ -233,12 +223,13 @@ export class AudioUploadService {
           },
         });
       } catch (error) {
-        if (isLikelyR2CorsFailure(error)) {
+        if (isStorageNetworkFailure(error)) {
+          console.warn(storageFailureDebugHint('network', typeof window !== 'undefined' ? window.location.origin : undefined));
           return {
             success: false,
             error: {
               code: 'UPLOAD_ERROR',
-              message: r2CorsHelpMessage('upload'),
+              message: storageNetworkFailureMessage('upload'),
               details: error,
             },
           };
@@ -248,12 +239,13 @@ export class AudioUploadService {
 
       if (!putRes.ok) {
         const errText = await putRes.text().catch(() => '');
-        const r2Cors403 = putRes.status === 403;
+        const refused = putRes.status === 403;
+        if (refused) console.warn(storageFailureDebugHint('refused', undefined));
         return {
           success: false,
           error: {
             code: 'UPLOAD_ERROR',
-            message: r2Cors403 ? r2CorsHelpMessage('upload') : `Direct upload failed (${putRes.status})`,
+            message: refused ? storageRefusedMessage('upload') : `Direct upload failed (${putRes.status})`,
             details: errText,
           },
         };
